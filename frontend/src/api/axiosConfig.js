@@ -48,6 +48,8 @@ client.interceptors.response.use(
         // 백엔드에서 반환한 ErrorResponse 객체의 message가 있으면 출력
         } else if (data && data.message) {
           gfnError(data.message);
+        } else if (status === 413) {
+          gfnError("첨부 파일 또는 전체 요청이 업로드 제한을 초과했습니다.");
         } else if (status >= 500) {
           gfnError("서버 내부 오류가 발생했습니다.");
         }

@@ -3,6 +3,7 @@ import { useRecipeForm } from "../../hooks/useRecipeForm";
 import IngredientForm from "../../components/recipe/IngredientForm";
 import StepForm from "../../components/recipe/StepForm";
 import { gfnConfirm } from "../../utils/confirmUtils";
+import { FILE_UPLOAD_HINT, IMAGE_FILE_ACCEPT } from "../../utils/fileUpload";
 
 /**
  * 상태 캡슐화(useRecipeForm 훅 적용)로 군더더기 없이 깔끔해진 레시피 등록/수정 메인 페이지
@@ -150,9 +151,10 @@ function RecipeFormPage() {
         {/* 대표 이미지 업로드 및 미리보기 */}
         <div>
           <label className="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-2">대표 이미지 등록 *</label>
+          <p className="mb-2 text-xs text-gray-600 dark:text-gray-400">{FILE_UPLOAD_HINT}</p>
           <input
             type="file"
-            accept="image/*"
+            accept={IMAGE_FILE_ACCEPT}
             ref={mainImageInputRef}
             onChange={handleMainImageChange}
             className="hidden"

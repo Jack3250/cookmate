@@ -5,7 +5,6 @@ import com.cookmate.cookmate_web.domain.file.mapper.FileMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -38,8 +37,7 @@ public class FileDeleteScheduler {
     @Value("${file.upload-dir}")
     private String uploadDir;
 
-    // 새벽 3시
-    @Scheduled(cron = "0 0 3 * * *")
+    // P0-07에서 이력 참조 및 실제 삭제 성공을 검증한 뒤 스케줄을 다시 연결한다.
     @Transactional
     public void deleteExpiredFiles() {
         log.warn("=== 파일 삭제 스케줄러 시작 ===");
@@ -53,7 +51,7 @@ public class FileDeleteScheduler {
 
         for (FileDTO.FileDetailInfo fileDetail : oldFiles) {
             try {
-                FileDTO.FileGroupInfo fileGroup = fileMapper.selectFileGroupBySeq(fileDetail.getFileGrpSeq());
+                FileDTO.FileGroupInfo fileGroup = fileMapper.selectFileGroupBySn(fileDetail.getFileGrpSn());
 
                 if (fileGroup != null) {
                     String fullPath = uploadDir + fileGroup.getFilePath() + File.separator + fileDetail.getFileSaveNm();

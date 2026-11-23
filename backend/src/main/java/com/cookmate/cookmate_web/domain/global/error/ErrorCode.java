@@ -35,6 +35,9 @@ public enum ErrorCode {
     // 파일관련
     , FILE_NOT_FOUND(404, "file.not.found")
     , FILE_SAVE_ERROR(500, "file.save.error")
+    , FILE_ACCESS_DENIED(403, "file.access.denied")
+    , FILE_INVALID_TYPE(400, "file.invalid.type")
+    , FILE_UPLOAD_LIMIT(413, "file.upload.limit")
 
     // 비로그인
     , UNAUTHORIZED_ACCESS(401, "auth.login.required")

@@ -1,5 +1,6 @@
 package com.cookmate.cookmate_web.domain.recipe.controller;
 
+import com.cookmate.cookmate_web.domain.file.service.FileService;
 import com.cookmate.cookmate_web.domain.global.annotation.LoginUser;
 import com.cookmate.cookmate_web.domain.global.error.CustomException;
 import com.cookmate.cookmate_web.domain.global.error.ErrorCode;
@@ -15,6 +16,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.multipart.MultipartHttpServletRequest;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -38,6 +40,7 @@ import java.util.Map;
 public class RecipeController {
 
     private final RecipeService recipeService;
+    private final FileService fileService;
 
     /**
      * 레시피 정보 목록 페이징 및 조건 조회
@@ -74,6 +77,7 @@ public class RecipeController {
             @RequestPart(value = "mainImage", required = false) List<MultipartFile> mainImage,
             MultipartHttpServletRequest multipartRequest
     ) {
+        validateAttachments(multipartRequest);
         // 단계별 사진 추출
         Map<Integer, List<MultipartFile>> stepImagesMap = recipeService.extractStepImages(request, multipartRequest);
 
@@ -106,10 +110,19 @@ public class RecipeController {
             @RequestPart(value = "mainImage", required = false) List<MultipartFile> mainImage,
             MultipartHttpServletRequest multipartRequest
     ) {
+        validateAttachments(multipartRequest);
         // 단계별 사진 추출
         Map<Integer, List<MultipartFile>> stepImagesMap = recipeService.extractStepImages(request, multipartRequest);
 
         return ResponseEntity.ok(recipeService.updateRecipeInfo(userKey, request, mainImage, stepImagesMap));
+    }
+
+    private void validateAttachments(MultipartHttpServletRequest request) {
+        List<MultipartFile> attachments = new ArrayList<>();
+        request.getMultiFileMap().values().forEach(attachments::addAll);
+        // JSON DTO가 Blob으로 전송되어도 첨부 파일 수에는 포함하지 않는다.
+        attachments.remove(request.getFile("data"));
+        fileService.validateUploadLimits(attachments);
     }
 
     /**

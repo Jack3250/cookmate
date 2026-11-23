@@ -10,6 +10,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.NoHandlerFoundException;
 
 import java.util.List;
@@ -34,6 +35,9 @@ import java.util.stream.Collectors;
 @RestControllerAdvice
 @RequiredArgsConstructor
 public class GlobalExceptionHandler {
+
+    private static final String UPLOAD_LIMIT_MESSAGE =
+            "파일은 개당 최대 2MiB, 요청당 최대 10개와 합계 20MiB까지 첨부할 수 있습니다. 전체 요청은 25MiB까지 허용됩니다.";
 
     private final DatabaseMessageSource databaseMessageSource;
 
@@ -63,20 +67,41 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(CustomException.class)
     protected ResponseEntity<ErrorResponse> handleCustomException(CustomException e, Locale locale) {
-        log.error("handleCustomException : ", e);
         ErrorCode errorCode = e.getErrorCode();
+        if (errorCode == ErrorCode.FILE_UPLOAD_LIMIT) return uploadLimitResponse();
+        if (errorCode != ErrorCode.FILE_ACCESS_DENIED && errorCode != ErrorCode.FILE_INVALID_TYPE) {
+            log.error("handleCustomException : ", e);
+        }
 
         // DB에서 메시지 조회 (전달받은 args를 함께 넘김)
         String message = databaseMessageSource.getMessage(
                 errorCode.getMessageKey(),
                 e.getArgs(),
-                "정의되지 않은 메시지입니다.",
+                switch (errorCode) {
+                    case FILE_ACCESS_DENIED -> "파일을 변경할 권한이 없습니다.";
+                    case FILE_INVALID_TYPE -> "JPG, JPEG, PNG, GIF 형식의 올바른 이미지 파일을 사용해 주세요.";
+                    default -> "정의되지 않은 메시지입니다.";
+                },
                 locale
         );
 
         // 응답 생성
         ErrorResponse response = ErrorResponse.of(message, errorCode.getStatus());
         return new ResponseEntity<>(response, HttpStatus.valueOf(errorCode.getStatus()));
+    }
+
+    /**
+     * multipart 파싱에서 용량을 초과한 요청에 공통 파일 오류 응답 반환
+     * @return HTTP 413과 업로드 제한 안내
+     */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    protected ResponseEntity<ErrorResponse> handleMultipartSize() {
+        return uploadLimitResponse();
+    }
+
+    private ResponseEntity<ErrorResponse> uploadLimitResponse() {
+        return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).body(
+                ErrorResponse.of(UPLOAD_LIMIT_MESSAGE, HttpStatus.PAYLOAD_TOO_LARGE.value()));
     }
 
     @ExceptionHandler(NoHandlerFoundException.class)

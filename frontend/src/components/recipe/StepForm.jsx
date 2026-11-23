@@ -14,6 +14,7 @@ import {
   useSortable
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
+import { IMAGE_FILE_ACCEPT } from '../../utils/fileUpload';
 
 /**
  * 
@@ -119,7 +120,7 @@ function SortableStepRow({ step, idx, actions }) {
             <input
               type="file"
               id={`step-image-input-${idx}`}
-              accept="image/*"
+              accept={IMAGE_FILE_ACCEPT}
               onChange={(e) => onStepImageChange(idx, e)}
               className="hidden"
             />

@@ -2,10 +2,8 @@ import { useState, useEffect, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { retrieveRecipeInfo, insertRecipeInfo, updateRecipeInfo } from "../api/recipeApi";
 import useCodeStore from "../stores/useCodeStore";
-import { gfnToast } from "../utils/toastUtils";
-
-// 파일 최대 크기
-const MAX_FILE_SIZE = 2 * 1024 * 1024; // 2MB
+import { gfnError, gfnToast } from "../utils/toastUtils";
+import { imageFileError, recipeUploadError } from "../utils/fileUpload";
 
 /**
  * 레시피 등록 및 수정 폼 상태 및 비즈니스 로직을 캡슐화한 커스텀 훅
@@ -195,8 +193,10 @@ export function useRecipeForm() {
   const handleMainImageChange = (e) => {
     const file = e.target.files[0];
     if (file) {
-      if (file.size > MAX_FILE_SIZE) {
-        gfnToast("valid.file.size", ["2MB"]); // 파일 용량은 {0}를 초과할 수 없습니다.
+      const error = imageFileError(file);
+      if (error) {
+        e.target.value = "";
+        gfnError(error);
         return;
       }
       isModify.current = true;
@@ -286,8 +286,10 @@ export function useRecipeForm() {
   const handleStepImageChange = (index, e) => {
     const file = e.target.files[0];
     if (file) {
-      if (file.size > MAX_FILE_SIZE) {
-        gfnToast("valid.file.size", ["2MB"]); // 파일 용량은 {0}를 초과할 수 없습니다.
+      const error = imageFileError(file);
+      if (error) {
+        e.target.value = "";
+        gfnError(error);
         return;
       }
       isModify.current = true;
@@ -521,6 +523,12 @@ export function useRecipeForm() {
         }
       });
 
+      const uploadError = await recipeUploadError(formData);
+      if (uploadError) {
+        gfnError(uploadError);
+        return;
+      }
+
       let responseId = recipeId;
       if (isEditMode) {
         await updateRecipeInfo(formData);
@@ -533,8 +541,9 @@ export function useRecipeForm() {
       isModify.current = false; // 저장 완료 시 수정 여부 확인 해제
       navigate(`/recipes/detail/${responseId}`);
     } catch (error) {
-      console.error("레시피 저장 실패:", error);
-      gfnToast("common.fail.save", ["레시피"]); // {0} 저장에 실패했습니다. 입력값을 확인해주세요.
+      if (error.response?.status !== 413) {
+        gfnToast("common.fail.save", ["레시피"]); // {0} 저장에 실패했습니다. 입력값을 확인해주세요.
+      }
     } finally {
       setLoading(false);
     }

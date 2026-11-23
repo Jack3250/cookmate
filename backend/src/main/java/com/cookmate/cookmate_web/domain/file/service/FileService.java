@@ -5,273 +5,298 @@ import com.cookmate.cookmate_web.domain.file.dto.FileDTO;
 import com.cookmate.cookmate_web.domain.file.mapper.FileMapper;
 import com.cookmate.cookmate_web.domain.global.error.CustomException;
 import com.cookmate.cookmate_web.domain.global.error.ErrorCode;
+import com.cookmate.cookmate_web.domain.users.dto.SessionUser;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.util.StringUtils;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.io.File;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.UUID;
+import java.util.Objects;
+
+import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
 /**
  * @file        FileService.java
  * @description 파일 서비스
- * @since       2026-01-22
  * @author      강보람
+ * @since       2026-01-22
  * @version     1.0
  *
  * <pre>
  * 수정일           수정자          수정내용
  * -------------------------------------------------------
  * 2026-01-22      강보람          최초 생성
+ * 2026-11-23      강보람          TO-BE 첨부, 소유권 및 업로드 롤백 반영
  * </pre>
  */
-
-@Slf4j
 @Service
 @RequiredArgsConstructor
 public class FileService {
 
+    private static final int MAX_FILE_BYTES = 2 * 1024 * 1024;
+    private static final int MAX_FILES = 10;
+    private static final long MAX_TOTAL_BYTES = 20L * 1024 * 1024;
+    private static final DateTimeFormatter FOLDER_FORMAT = DateTimeFormatter.ofPattern("yyyy/MM/dd");
+
     private final FileMapper fileMapper;
-
-    @Value("${file.upload-dir}")
-    private String uploadDir;
+    private final FileStorage storage;
 
     /**
-     * 파일 저장
-     * @param files     파일
-     * @param fileGrpId 파일 그룹 ID
-     * @param rgtrKey   등록자 키
-     * @return 파일 그룹 ID
+     * 요청에 포함된 파일 수와 개별·합산 크기를 검사
+     * @param files 요청 전체의 파일 파트
      */
-    @Transactional
-    public String saveFile(List<MultipartFile> files, String fileGrpId, String rgtrKey) {
+    public void validateUploadLimits(List<MultipartFile> files) {
+        if (files == null) return;
+        if (files.size() > MAX_FILES) throw new CustomException(ErrorCode.FILE_UPLOAD_LIMIT);
 
-        if (files == null || files.isEmpty()) {
-            return fileGrpId;
-        }
-
-        FileDTO.FileGroupInfo fileGroupInfo;
-        String folderPath;
-
-        // FileGroup 조회 또는 생성
-        if (fileGrpId == null) {
-            folderPath = getFolder();
-
-            fileGroupInfo = new FileDTO.FileGroupInfo();
-
-            fileGroupInfo.setFileGrpId(KeygenUtil.generateKey());
-            fileGroupInfo.setFilePath(folderPath);
-            fileGroupInfo.setRgtrKey(rgtrKey);
-
-            fileMapper.insertFileGroup(fileGroupInfo);
-        } else { // 기존 파일 그룹 ID가 있을 경우
-            fileGroupInfo = fileMapper.selectFileGroup(fileGrpId);
-            if (fileGroupInfo == null) {
-                throw new CustomException(ErrorCode.FILE_NOT_FOUND);
-            }
-            folderPath = fileGroupInfo.getFilePath();
-        }
-
-        // 디렉토리 확인 및 생성
-        File directory = new File(uploadDir, folderPath);
-        if (!directory.exists()) {
-            boolean isCreate = directory.mkdirs();
-            if (!isCreate) {
-                log.warn("디렉토리 생성 실패: {}", directory.getAbsolutePath());
-            }
-        }
-
-        // 순번 계산 (기존 개수 + 1)
-        int fileOdr = fileMapper.countActiveFiles(fileGroupInfo.getFileGrpSeq()) + 1;
-
-        // 파일 저장 반복
+        long total = 0;
         for (MultipartFile file : files) {
-            if (file.isEmpty()) {
-                continue;
+            long size = file.getSize();
+            if (size < 0 || size > MAX_TOTAL_BYTES - total) {
+                throw new CustomException(ErrorCode.FILE_UPLOAD_LIMIT);
             }
-
-            String fileOrgNm = file.getOriginalFilename();
-            String fileExt = getExtension(fileOrgNm);
-            String fileSaveNm = UUID.randomUUID() + "." + fileExt;
-
-            // 물리 저장
-            File saveFile = new File(directory, fileSaveNm);
-            try {
-                file.transferTo(saveFile);
-            } catch (IOException e) {
-                throw new CustomException(ErrorCode.INTERNAL_SERVER_ERROR);
-            }
-
-            FileDTO.FileDetailInfo fileDetail = new FileDTO.FileDetailInfo();
-
-            fileDetail.setFileGrpSeq(fileGroupInfo.getFileGrpSeq()); // 연관된 파일 그룹의 PK
-            fileDetail.setFileId(KeygenUtil.generateKey());
-            fileDetail.setFileOrgNm(fileOrgNm);
-            fileDetail.setFileSaveNm(fileSaveNm);
-            fileDetail.setFileExt(fileExt);
-            fileDetail.setFileSize(file.getSize());
-            fileDetail.setFileOdr(fileOdr++);
-            fileDetail.setRgtrKey(rgtrKey);
-
-            fileMapper.insertFileDetail(fileDetail);
+            total += size;
         }
-
-        return fileGroupInfo.getFileGrpId();
+        if (files.stream().anyMatch(file -> file.getSize() > MAX_FILE_BYTES)) {
+            throw new CustomException(ErrorCode.FILE_UPLOAD_LIMIT);
+        }
     }
 
     /**
-     * 파일 상세 조회
-     * @param fileId 파일 Id
-     * @return 파일 상세 정보
-     */
-    public FileDTO.FileDetailInfo getFileDetail(String fileId) {
-        FileDTO.FileDetailInfo fileDetail = fileMapper.selectFileDetail(fileId);
-        if (fileDetail == null) {
-            throw new CustomException(ErrorCode.FILE_NOT_FOUND);
-        }
-        return fileDetail;
-    }
-
-    /**
-     * 파일 객체 조회
-     * @param fileId 파일 Id
-     * @return 파일 객체
-     */
-    public File getFile(String fileId) {
-        FileDTO.FileDetailInfo fileDetail = getFileDetail(fileId);
-
-        // 연관된 그룹 정보를 PK(fileGrpSeq)로 조회
-        FileDTO.FileGroupInfo fileGroup = fileMapper.selectFileGroupBySeq(fileDetail.getFileGrpSeq());
-        if (fileGroup == null) {
-            throw new CustomException(ErrorCode.FILE_NOT_FOUND);
-        }
-
-        String fullPath = uploadDir + fileGroup.getFilePath() + File.separator + fileDetail.getFileSaveNm();
-
-        File file = new File(fullPath);
-        if (!file.exists()) {
-            throw new CustomException(ErrorCode.FILE_NOT_FOUND);
-        }
-        return file;
-    }
-
-    /**
-     * 단일 파일 삭제
-     * @param fileId 파일 ID
+     * 세션 회원의 새 파일 그룹을 만들거나 소유한 그룹에 추가
+     * @param files 업로드 파일
+     * @param fileGrpId 외부 파일 그룹 ID
+     * @param actor 인증된 등록자
+     * @return 외부 파일 그룹 ID
      */
     @Transactional
-    public void deleteFile(String fileId) {
-        // 이미 삭제된 파일인지 체크
-        FileDTO.FileDetailInfo fileDetail = fileMapper.selectFileDetail(fileId);
-        if (fileDetail == null) {
-            throw new CustomException(ErrorCode.FILE_NOT_FOUND);
+    public String saveFile(List<MultipartFile> files, String fileGrpId, SessionUser actor) {
+        requireActor(actor);
+        if (files == null || files.isEmpty()) return fileGrpId;
+        validateUploadLimits(files);
+
+        FileDTO.FileGroupInfo group;
+        if (fileGrpId == null) {
+            group = new FileDTO.FileGroupInfo();
+            group.setFileGrpId(KeygenUtil.generateKey());
+            group.setFilePath(LocalDate.now().format(FOLDER_FORMAT));
+            group.setRgtrSn(actor.getUserSn());
+            fileMapper.insertFileGroup(group);
+        } else {
+            group = lockGroup(fileGrpId);
+            requireGroupUploader(group, actor);
         }
 
-        // 명시적 파일 삭제 처리 (UPDATE DEL_YN = 'Y')
-        fileMapper.deleteFileDetail(fileId);
+        appendFiles(group, files, actor.getUserSn());
+        return group.getFileGrpId();
     }
 
     /**
-     * 파일 그룹 전체 삭제
-     * @param fileGrpId 파일 그룹 ID
+     * 기존 레시피 호출에서 전달한 사용자 키를 현재 인증 세션과 대조한 뒤 파일 저장
+     * @param files 업로드 파일
+     * @param fileGrpId 외부 파일 그룹 ID
+     * @param userKey 호출자의 세션 사용자 키
+     * @return 외부 파일 그룹 ID
      */
     @Transactional
-    public void deleteFileGroup(String fileGrpId) {
-        // 그룹 존재 확인
-        FileDTO.FileGroupInfo fileGroup = fileMapper.selectFileGroup(fileGrpId);
-        if (fileGroup == null) {
-            throw new CustomException(ErrorCode.FILE_NOT_FOUND);
-        }
-
-        // 하위 파일들 일괄 삭제
-        fileMapper.deleteAllFileDetail(fileGroup.getFileGrpSeq());
-
-        // 그룹 삭제
-        fileMapper.deleteFileGroup(fileGrpId);
+    public String saveFile(List<MultipartFile> files, String fileGrpId, String userKey) {
+        if (files == null || files.isEmpty()) return fileGrpId;
+        return saveFile(files, fileGrpId, currentActor(userKey));
     }
 
     /**
-     * 파일 수정
-     * @param fileGrpId   파일 그룹 ID
-     * @param newFiles    새로 추가된 파일 목록
-     * @param deleteFiles 삭제 요청된 파일 목록
-     * @param rgtrKey     등록자 키
+     * 첨부 접근 권한과 저장 경로를 확인하고 전송에 사용할 파일 반환
+     * @param fileId 외부 파일 ID
+     * @param actor 현재 조회 회원. 익명 조회에서는 null
+     * @param image 인라인 이미지 조회 여부
+     * @return 안전한 저장 경로, 원본 이름 및 이미지 MIME
+     */
+    @Transactional(readOnly = true)
+    public FileDTO.StoredFile readFile(String fileId, SessionUser actor, boolean image) {
+        FileDTO.FileDetailInfo detail = activeFile(fileId);
+        Long userSn = actor == null ? null : actor.getUserSn();
+        FileDTO.FileAccess access = fileMapper.selectFileAccess(detail.getFileGrpSn(), userSn);
+        boolean uploader = userSn != null && (userSn.equals(detail.getRgtrSn())
+                || userSn.equals(detail.getGroupRgtrSn()));
+        if (!access.isPublicRead() && !access.isContentOwner() && (access.isLinked() || !uploader)) {
+            throw new CustomException(ErrorCode.FILE_NOT_FOUND);
+        }
+
+        try {
+            Path path = storage.read(detail.getFilePath(), detail.getFileSaveNm());
+            String imageType = null;
+            if (image) {
+                try (InputStream input = Files.newInputStream(path, NOFOLLOW_LINKS)) {
+                    imageType = storage.verifyImage(input, detail.getFileExt());
+                }
+            }
+            return new FileDTO.StoredFile(path, storage.originalName(detail.getFileOrgNm()), imageType);
+        } catch (IOException e) {
+            throw new CustomException(ErrorCode.FILE_NOT_FOUND);
+        }
+    }
+
+    /**
+     * 업로더·콘텐츠 소유자·관리자가 활성 파일을 논리삭제
+     * @param fileId 외부 파일 ID
+     * @param actor 인증된 삭제 요청자
      */
     @Transactional
-    public void updateFiles(String fileGrpId, List<MultipartFile> newFiles, List<String> deleteFiles, String rgtrKey) {
-        // 삭제 요청된 파일들 처리
-        if (deleteFiles != null && !deleteFiles.isEmpty()) {
-            for (String fileId : deleteFiles) {
-                deleteFile(fileId);
+    public void deleteFile(String fileId, SessionUser actor) {
+        requireActor(actor);
+        FileDTO.FileDetailInfo detail = activeFile(fileId);
+        lockGroup(detail.getFileGrpId());
+        deleteInGroup(fileId, detail.getFileGrpSn(), actor);
+    }
+
+    /**
+     * 그룹과 활성 소속 파일을 논리삭제
+     * @param fileGrpId 외부 파일 그룹 ID
+     * @param actor 인증된 삭제 요청자
+     */
+    @Transactional
+    public void deleteFileGroup(String fileGrpId, SessionUser actor) {
+        requireActor(actor);
+        FileDTO.FileGroupInfo group = lockGroup(fileGrpId);
+        requireDeleteAccess(group.getRgtrSn(), group.getFileGrpSn(), actor);
+        fileMapper.deleteAllFileDetail(group.getFileGrpSn());
+        fileMapper.deleteFileGroup(group.getFileGrpSn());
+    }
+
+    /**
+     * 기존 레시피 첨부 호출에서 지정 그룹의 파일만 변경
+     * @param fileGrpId 외부 파일 그룹 ID
+     * @param newFiles 추가 파일
+     * @param deleteFiles 그룹에서 제거할 파일 ID
+     * @param userKey 호출자의 세션 사용자 키
+     */
+    @Transactional
+    public void updateFiles(String fileGrpId, List<MultipartFile> newFiles, List<String> deleteFiles, String userKey) {
+        boolean adding = newFiles != null && !newFiles.isEmpty();
+        if (!adding && (deleteFiles == null || deleteFiles.isEmpty())) return;
+
+        SessionUser actor = currentActor(userKey);
+        FileDTO.FileGroupInfo group = lockGroup(fileGrpId);
+        if (adding) {
+            requireGroupUploader(group, actor);
+            validateUploadLimits(newFiles);
+        }
+        if (deleteFiles != null) {
+            for (String id : deleteFiles.stream().distinct().toList()) {
+                deleteInGroup(id, group.getFileGrpSn(), actor);
             }
         }
-
-        // 새로 추가된 파일들 저장
-        if (newFiles != null && !newFiles.isEmpty()) {
-            saveFile(newFiles, fileGrpId, rgtrKey); // 기존 saveFile 재활용
-        }
+        if (adding) appendFiles(group, newFiles, actor.getUserSn());
     }
 
     /**
-     * 파일 URL 목록 조회
-     * @param fileGrpId 파일 그룹 ID
-     * @return 파일 URL 목록
+     * 활성 그룹의 이미지 URL을 정렬해 반환
+     * @param fileGrpId 외부 파일 그룹 ID
+     * @return 파일 조회 URL 목록
      */
     public List<String> getFileUrls(String fileGrpId) {
-        List<String> result = new ArrayList<>();
+        if (fileGrpId == null || fileGrpId.isEmpty()) return List.of();
+        FileDTO.FileGroupInfo group = fileMapper.selectFileGroup(fileGrpId);
+        if (group == null) return List.of();
+        return fileMapper.selectFileIds(group.getFileGrpSn()).stream().map(id -> "/files/view/" + id).toList();
+    }
 
-        if (fileGrpId == null || fileGrpId.isEmpty()) {
-            return result;
+    private void appendFiles(FileDTO.FileGroupInfo group, List<MultipartFile> files, Long userSn) {
+        List<Path> pendingFiles = new ArrayList<>();
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status == STATUS_ROLLED_BACK) storage.rollback(pendingFiles);
+            }
+        });
+
+        int sortSeq = fileMapper.selectLastSortSeq(group.getFileGrpSn());
+        long total = 0;
+        for (MultipartFile file : files) {
+            String name = storage.originalName(file.getOriginalFilename());
+            String extension = storage.extension(name);
+            try (InputStream input = file.getInputStream()) {
+                byte[] bytes = input.readNBytes(MAX_FILE_BYTES + 1);
+                total += bytes.length;
+                if (bytes.length > MAX_FILE_BYTES || total > MAX_TOTAL_BYTES) {
+                    throw new CustomException(ErrorCode.FILE_UPLOAD_LIMIT);
+                }
+                storage.verifyImage(new ByteArrayInputStream(bytes), extension);
+                Path saved = storage.write(group.getFilePath(), extension, bytes, pendingFiles);
+                FileDTO.FileDetailInfo detail = new FileDTO.FileDetailInfo();
+                detail.setFileGrpSn(group.getFileGrpSn());
+                detail.setFileId(KeygenUtil.generateKey());
+                detail.setFileOrgNm(name);
+                detail.setFileSaveNm(saved.getFileName().toString());
+                detail.setFileExt(extension);
+                detail.setFileSize((long) bytes.length);
+                detail.setFileSortSeq(++sortSeq);
+                detail.setRgtrSn(userSn);
+                fileMapper.insertFileDetail(detail);
+            } catch (IOException e) {
+                throw new CustomException(ErrorCode.FILE_SAVE_ERROR);
+            }
         }
+    }
 
-        FileDTO.FileGroupInfo fileGroup = fileMapper.selectFileGroup(fileGrpId);
-        if (fileGroup == null) {
+    private FileDTO.FileDetailInfo activeFile(String fileId) {
+        FileDTO.FileDetailInfo detail = fileMapper.selectFileDetail(fileId);
+        if (detail == null) throw new CustomException(ErrorCode.FILE_NOT_FOUND);
+        return detail;
+    }
+
+    private FileDTO.FileGroupInfo lockGroup(String fileGrpId) {
+        FileDTO.FileGroupInfo group = fileMapper.lockFileGroup(fileGrpId);
+        if (group == null) throw new CustomException(ErrorCode.FILE_NOT_FOUND);
+        return group;
+    }
+
+    private void deleteInGroup(String fileId, Long fileGrpSn, SessionUser actor) {
+        FileDTO.FileDetailInfo detail = activeFile(fileId);
+        if (!fileGrpSn.equals(detail.getFileGrpSn())) throw new CustomException(ErrorCode.FILE_ACCESS_DENIED);
+        requireDeleteAccess(detail.getRgtrSn(), fileGrpSn, actor);
+        if (fileMapper.deleteFileDetail(fileId, fileGrpSn) == 0) {
             throw new CustomException(ErrorCode.FILE_NOT_FOUND);
         }
-
-        List<FileDTO.FileDetailInfo> fileDetailList = fileMapper.selectAllFiles(fileGroup.getFileGrpSeq());
-
-        for (FileDTO.FileDetailInfo fileDetail : fileDetailList) {
-            String fileUrls = "/files/view/" + fileDetail.getFileId();
-            result.add(fileUrls);
-        }
-
-        return result;
     }
 
-    /*
-    ========================================================
-    헬퍼 메소드
-    ========================================================
-     */
-    /**
-     * 오늘 날짜 경로 추출 함수
-     * @return yyyy/MM/dd 형식의 오늘 날짜
-     */
-    private String getFolder() {
-        String dateStr = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy/MM/dd"));
-        return dateStr.replace("/", File.separator);
+    private void requireDeleteAccess(Long uploaderSn, Long fileGrpSn, SessionUser actor) {
+        if ("02".equals(actor.getUserRoleCd()) || actor.getUserSn().equals(uploaderSn)) return;
+        if (!fileMapper.selectFileAccess(fileGrpSn, actor.getUserSn()).isContentOwner()) {
+            throw new CustomException(ErrorCode.FILE_ACCESS_DENIED);
+        }
     }
 
-    /**
-     * 확장자 추출 함수
-     * @param fileName 저장 파일명
-     * @return 확장자
-     */
-    private String getExtension(String fileName) {
-        // 확장자 없는 경우 기본값
-        if (!StringUtils.hasText(fileName) || fileName.lastIndexOf(".") == -1) {
-            return "bin";
+    private void requireGroupUploader(FileDTO.FileGroupInfo group, SessionUser actor) {
+        if (!actor.getUserSn().equals(group.getRgtrSn())) throw new CustomException(ErrorCode.FILE_ACCESS_DENIED);
+    }
+
+    private void requireActor(SessionUser actor) {
+        if (actor == null || actor.getUserSn() == null) {
+            throw new CustomException(ErrorCode.UNAUTHORIZED_ACCESS);
         }
-        return fileName.substring(fileName.lastIndexOf(".") + 1);
+    }
+
+    private SessionUser currentActor(String userKey) {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication != null && authentication.getPrincipal() instanceof SessionUser actor
+                && Objects.equals(actor.getUserKey(), userKey)) {
+            requireActor(actor);
+            return actor;
+        }
+        throw new CustomException(ErrorCode.UNAUTHORIZED_ACCESS);
     }
 }
