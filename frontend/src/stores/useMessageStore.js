@@ -27,10 +27,9 @@ export const useMessageStore = create((set, get) => ({
 
     // 파라미터가 주어지면 메시지 텍스트({0}, {1})를 치환하여 새로운 객체 반환
     if (params && params.length > 0) {
-      let text = msgObj.msgCn;
-      params.forEach((param, index) => {
-        text = text.replace(new RegExp(`\\{${index}\\}`, 'g'), param);
-      });
+      const text = msgObj.msgCn.replace(/\{(0|[1-9]\d*)\}/g, (token, index) =>
+        Object.hasOwn(params, index) ? String(params[index]) : token
+      );
       return { ...msgObj, msgCn: text };
     }
 

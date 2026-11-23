@@ -2,32 +2,29 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
 <mapper namespace="com.cookmate.cookmate_web.domain.common.mapper.CmmnMsgMapper">
 
+    <sql id="selectActiveMessages">
+        SELECT m.msg_cd
+             , m.msg_cn
+             , m.msg_domain
+             , m.msg_ty
+             , rgtr.user_key AS rgtr_key
+             , m.reg_dt
+             , mdfr.user_key AS mdfr_key
+             , m.mdfcn_dt
+        FROM cm_cmmn_msg m
+        JOIN us_users rgtr ON rgtr.user_sn = m.rgtr_sn
+        LEFT JOIN us_users mdfr ON mdfr.user_sn = m.mdfr_sn
+        WHERE m.del_yn = 'N'
+    </sql>
+
     <select id="selectCmmnMsg" parameterType="string" resultType="com.cookmate.cookmate_web.domain.common.dto.CmmnMsgDTO">
-        SELECT /* cmmnMsgMapper.selectCmmnMsg => 공통 메세지 단건 조회 */
-            MSG_CD,
-            MSG_CN,
-            MSG_DOMAIN,
-            MSG_TY,
-            RGTR_KEY,
-            REG_DT,
-            MDFR_KEY,
-            MDFCN_DT
-        FROM CMMN_MSG
-        WHERE MSG_CD = #{msgCd}
+        <include refid="selectActiveMessages" />
+          AND m.msg_cd = #{msgCd}
     </select>
 
     <select id="selectCmmnMsgList" resultType="com.cookmate.cookmate_web.domain.common.dto.CmmnMsgDTO">
-        SELECT /* cmmnMsgMapper.selectCmmnMsgList => 공통 메세지 목록 전체 조회 */
-            MSG_CD,
-            MSG_CN,
-            MSG_DOMAIN,
-            MSG_TY,
-            RGTR_KEY,
-            REG_DT,
-            MDFR_KEY,
-            MDFCN_DT
-        FROM CMMN_MSG
-        WHERE DEL_YN = 'N'
+        <include refid="selectActiveMessages" />
+        ORDER BY m.msg_cd
     </select>
 
 </mapper>

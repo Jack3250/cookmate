@@ -4,19 +4,19 @@
 
     <select id="selectMenuList" resultType="com.cookmate.cookmate_web.domain.menu.dto.MenuDTO$Response">
         /* MenuMapper.selectMenuList : 전체 메뉴 목록 조회 */
-        SELECT MENU_SEQ
-             , MENU_ID
-             , UP_MENU_ID
-             , MENU_NM
-             , MENU_URL
-             , ICON_NM
-             , CATEGORY_CD
-             , MENU_GRP_CD
-             , SORT_ORD
-        FROM MENU
-        WHERE USE_YN = 'Y'
-          AND DEL_YN = 'N'
-        ORDER BY SORT_ORD
+        SELECT m.menu_id
+             , parent.menu_id AS up_menu_id
+             , m.menu_nm
+             , m.menu_url
+             , m.icon_nm
+             , m.category_cd
+             , m.menu_grp_cd
+             , m.sort_seq AS sort_ord
+        FROM cm_menu m
+        LEFT JOIN cm_menu parent ON parent.menu_sn = m.up_menu_sn
+        WHERE m.use_yn = 'Y'
+          AND m.del_yn = 'N'
+        ORDER BY m.sort_seq, m.menu_sn
     </select>
 
 </mapper>

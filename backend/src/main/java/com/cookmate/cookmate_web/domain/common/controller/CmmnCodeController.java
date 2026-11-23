@@ -4,7 +4,10 @@ import com.cookmate.cookmate_web.domain.common.dto.CmmnCodeDTO;
 import com.cookmate.cookmate_web.domain.common.service.CmmnCodeService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
@@ -19,6 +22,7 @@ import java.util.List;
  * 수정일           수정자          수정내용
  * -------------------------------------------------------
  * 2026-07-16      강보람          최초 생성
+ * 2026-11-23      강보람          공통코드 그룹을 경로 변수로 바인딩
  * </pre>
  */
 
@@ -31,11 +35,13 @@ public class CmmnCodeController {
 
     /**
      * 공통코드 상세 목록 조회
-     * @param request 그룹 코드
+     * @param grpCd 그룹 코드
      * @return 공통코드 상세 목록
      */
     @GetMapping("/code/{grpCd}")
-    public ResponseEntity<List<CmmnCodeDTO.Response>> selectCmmnCodeList(@ModelAttribute CmmnCodeDTO.Request request) {
+    public ResponseEntity<List<CmmnCodeDTO.Response>> selectCmmnCodeList(@PathVariable("grpCd") String grpCd) {
+        CmmnCodeDTO.Request request = new CmmnCodeDTO.Request();
+        request.setGrpCd(grpCd);
         return ResponseEntity.ok(cmmnCodeService.selectCmmnCodeList(request));
     }
 }

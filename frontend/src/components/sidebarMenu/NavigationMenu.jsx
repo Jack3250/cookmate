@@ -2,46 +2,46 @@ import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { selectMenuList } from "../../api/menuApi";
 import useCodeStore from "../../stores/useCodeStore";
+import useUserStore from "../../stores/useUserStore";
 
 /**
  * DB 메뉴 데이터 기반 동적 네비게이션 메뉴 컴포넌트 (자립형)
  */
 function NavigationMenu() {
-  const [menuList, setMenuList] = useState([]);
-  const [loading, setLoading] = useState(true);
-
-  // 공통코드 스토어 바인딩
+  const [loadedMenus, setLoadedMenus] = useState(null);
+  const isInitialized = useUserStore((state) => state.isInitialized);
+  const sessionVersion = useUserStore((state) => state.sessionVersion);
   const fetchCodes = useCodeStore((state) => state.fetchCodes);
-  const getCodeList = useCodeStore((state) => state.getCodeList);
+  const menuGroupCodes = useCodeStore((state) => state.codes.MENU_GRP_CD);
 
   useEffect(() => {
-    let active = true;
+    if (!isInitialized) return;
+
+    const controller = new AbortController();
     const loadMenus = async () => {
       try {
         const [, menuData] = await Promise.all([
           fetchCodes("MENU_GRP_CD"),
-          selectMenuList(),
+          selectMenuList(controller.signal),
         ]);
-        if (!active) return;
+        if (controller.signal.aborted) return;
         const availableMenus = (menuData || []).filter(
           (menu) => /^\/(?:main|recipes\/list)(?:[?#]|$)/.test(menu.menuUrl)
         );
-        setMenuList(availableMenus);
+        setLoadedMenus({ sessionVersion, items: availableMenus });
       } catch {
-        if (active) setMenuList([]);
-      } finally {
-        if (active) setLoading(false);
+        if (!controller.signal.aborted) setLoadedMenus({ sessionVersion, items: [] });
       }
     };
     loadMenus();
-    return () => { active = false; };
-  }, [fetchCodes]);
+    return () => controller.abort();
+  }, [fetchCodes, isInitialized, sessionVersion]);
 
-  // 메뉴 그룹 공통코드 목록
-  const menuGroupCodes = getCodeList("MENU_GRP_CD");
+  const loading = loadedMenus?.sessionVersion !== sessionVersion;
+  const menuList = loading ? [] : loadedMenus.items;
 
   // DB에서 가져온 메뉴들을 MENU_GRP_CD 기준으로 그룹화
-  const groupedMenus = menuGroupCodes
+  const groupedMenus = (menuGroupCodes || [])
     .map((groupCode) => {
       const items = menuList.filter((menu) => menu.menuGrpCd === groupCode.cd);
       return {
