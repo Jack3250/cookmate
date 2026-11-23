@@ -110,11 +110,24 @@ public class UserDTO {
         private String encPswd; // 임시 비밀번호 암호화 저장용
     }
 
+    @Getter
+    public static class LoginAccount {
+        private String userKey;
+        private String pswd;
+        private String userRoleCd;
+        private String userStatusCd;
+        private String delYn;
+    }
+
     @NoArgsConstructor
     @AllArgsConstructor
     @Getter
     @Builder
     public static class UserInfo { // 회원 정보 응답 데이터
+        @JsonIgnore
+        private Long userSn;
+
+        private String userRoleCd;
         private String userKey;
         
         @JsonIgnore

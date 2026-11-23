@@ -14,28 +14,28 @@ function NavigationMenu() {
   const fetchCodes = useCodeStore((state) => state.fetchCodes);
   const getCodeList = useCodeStore((state) => state.getCodeList);
 
-  /**
-   * 백엔드로부터 전체 메뉴 목록 및 공통코드 로딩
-   */
-  const loadMenus = async () => {
-    try {
-      setLoading(true);
-      // 메뉴 그룹코드 및 메뉴 목록 로딩
-      const [_, menuData] = await Promise.all([
-        fetchCodes("MENU_GRP_CD"),
-        selectMenuList(),
-      ]);
-      setMenuList(menuData || []);
-    } catch (error) {
-      console.error("메뉴 목록 로드 실패:", error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
+    let active = true;
+    const loadMenus = async () => {
+      try {
+        const [, menuData] = await Promise.all([
+          fetchCodes("MENU_GRP_CD"),
+          selectMenuList(),
+        ]);
+        if (!active) return;
+        const availableMenus = (menuData || []).filter(
+          (menu) => /^\/(?:main|recipes\/list)(?:[?#]|$)/.test(menu.menuUrl)
+        );
+        setMenuList(availableMenus);
+      } catch {
+        if (active) setMenuList([]);
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
     loadMenus();
-  }, []);
+    return () => { active = false; };
+  }, [fetchCodes]);
 
   // 메뉴 그룹 공통코드 목록
   const menuGroupCodes = getCodeList("MENU_GRP_CD");
@@ -68,39 +68,21 @@ function NavigationMenu() {
 
             {/* 하위 메뉴 항목 리스트 */}
             <ul className="text-sm">
-              {group.items.map((item) => {
-                // URL이 없거나 '#'인 준비 중(더미) 메뉴 여부 판별
-                const isDummy = !item.menuUrl || item.menuUrl === "#";
-                return (
-                  <li key={item.menuId}>
-                    {isDummy ? (
-                      <a
-                        className="flex items-center px-4 py-2 hover:bg-green-50 dark:hover:bg-zinc-800 text-gray-700 dark:text-gray-300 border-l-2 border-transparent hover:border-primary transition-all"
-                        href={item.menuUrl || "#"}
-                      >
-                        {item.iconNm && (
-                          <span className="material-icons text-sm mr-2 text-secondary">
-                            {item.iconNm}
-                          </span>
-                        )}
-                        {item.menuNm}
-                      </a>
-                    ) : (
-                      <Link
-                        className="flex items-center px-4 py-2 hover:bg-green-50 dark:hover:bg-zinc-800 text-gray-700 dark:text-gray-300 border-l-2 border-transparent hover:border-primary transition-all"
-                        to={item.menuUrl}
-                      >
-                        {item.iconNm && (
-                          <span className="material-icons text-sm mr-2 text-secondary">
-                            {item.iconNm}
-                          </span>
-                        )}
-                        {item.menuNm}
-                      </Link>
+              {group.items.map((item) => (
+                <li key={item.menuId}>
+                  <Link
+                    className="flex items-center px-4 py-2 hover:bg-green-50 dark:hover:bg-zinc-800 text-gray-700 dark:text-gray-300 border-l-2 border-transparent hover:border-primary transition-all"
+                    to={item.menuUrl}
+                  >
+                    {item.iconNm && (
+                      <span className="material-icons text-sm mr-2 text-secondary">
+                        {item.iconNm}
+                      </span>
                     )}
-                  </li>
-                );
-              })}
+                    {item.menuNm}
+                  </Link>
+                </li>
+              ))}
             </ul>
 
             {/* 메뉴 그룹 구분선 */}

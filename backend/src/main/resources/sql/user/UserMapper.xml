@@ -2,6 +2,31 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
 <mapper namespace="com.cookmate.cookmate_web.domain.users.mapper.UserMapper">
 
+    <select id="selectLoginAccount" parameterType="string"
+            resultType="com.cookmate.cookmate_web.domain.users.dto.UserDTO$LoginAccount">
+        SELECT user_key, pswd, user_role_cd, user_status_cd, del_yn
+        FROM us_users
+        WHERE lgn_id = #{loginId}
+    </select>
+
+    <select id="selectActiveSessionUser" parameterType="string"
+            resultType="com.cookmate.cookmate_web.domain.users.dto.UserDTO$UserInfo">
+        SELECT u.user_sn,
+               u.user_key,
+               u.lgn_id AS login_id,
+               u.user_nm,
+               u.nickname,
+               u.email,
+               u.user_role_cd,
+               f.file_grp_id
+        FROM us_users u
+        LEFT JOIN cm_file_group f ON f.file_grp_sn = u.file_grp_sn AND f.del_yn = 'N'
+        WHERE u.user_key = #{userKey}
+          AND u.user_status_cd = '01'
+          AND u.del_yn = 'N'
+          AND u.user_role_cd IN ('01', '02')
+    </select>
+
     <!--
     =======================
     회원가입/로그인

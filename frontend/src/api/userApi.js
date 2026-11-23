@@ -12,11 +12,10 @@ export const loginApi = async (loginData) => {
 
 /**
  * 로그아웃 API
- * @returns {Promise<String>} 로그아웃 메세지
+ * @returns {Promise<void>}
  */
 export const logoutApi = async () => {
-  const response = await client.post('/users/logout');
-  return response.data;
+  await client.post('/users/logout');
 };
 
 /**
@@ -71,10 +70,11 @@ export const checkEmailApi = async (email) => {
 
 /**
  * 내 정보 조회 API (세션 복구용)
+ * @param {AbortSignal} [signal] 세션 복구 요청 취소 신호
  * @return {Promise<Object>} 현재 로그인된 유저 정보
  */
-export const getMeApi = async () => {
-  const response = await client.get('/users/me');
+export const getMeApi = async (signal) => {
+  const response = await client.get('/users/me', { signal });
   return response.data;
 };
 

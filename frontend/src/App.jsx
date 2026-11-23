@@ -17,18 +17,26 @@ function App() {
 
   // 앱 로드 시 세션 복구 (Hydration)
   useEffect(() => {
+    const controller = new AbortController();
+    const sessionVersion = useUserStore.getState().sessionVersion;
+
     const restoreSession = async () => {
       try {
-        const userData = await getMeApi();
-        login(userData); // 쿠키가 살아있다면 스토어 복구
-      } catch (error) {
-        logout(); // 쿠키가 없거나 만료되었다면 로그아웃 처리
+        const userData = await getMeApi(controller.signal);
+        if (!controller.signal.aborted && useUserStore.getState().sessionVersion === sessionVersion) {
+          login(userData);
+        }
+      } catch {
+        if (!controller.signal.aborted && useUserStore.getState().sessionVersion === sessionVersion) {
+          logout();
+        }
       } finally {
-        setInitialized(true); // 성공/실패 여부와 상관없이 세션 확인 완료
+        if (!controller.signal.aborted) setInitialized(true);
       }
     };
     restoreSession();
-  }, []);
+    return () => controller.abort();
+  }, [login, logout, setInitialized]);
 
   useEffect(() => {
     loadMessages();

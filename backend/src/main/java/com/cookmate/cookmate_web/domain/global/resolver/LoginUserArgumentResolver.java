@@ -4,9 +4,9 @@ import com.cookmate.cookmate_web.domain.global.annotation.LoginUser;
 import com.cookmate.cookmate_web.domain.global.error.CustomException;
 import com.cookmate.cookmate_web.domain.global.error.ErrorCode;
 import com.cookmate.cookmate_web.domain.users.dto.SessionUser;
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpSession;
 import org.springframework.core.MethodParameter;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.bind.support.WebDataBinderFactory;
 import org.springframework.web.context.request.NativeWebRequest;
@@ -24,6 +24,7 @@ import org.springframework.web.method.support.ModelAndViewContainer;
  * 수정일           수정자          수정내용
  * -------------------------------------------------------
  * 2026-08-01      강보람          최초 생성
+ * 2026-11-23      강보람          검증된 Spring Security 인증 정보를 사용
  * </pre>
  */
 @Component
@@ -41,20 +42,11 @@ public class LoginUserArgumentResolver implements HandlerMethodArgumentResolver 
     public Object resolveArgument(MethodParameter parameter,
                                   ModelAndViewContainer mavContainer,
                                   NativeWebRequest webRequest,
-                                  WebDataBinderFactory binderFactory) throws Exception {
-
-        HttpServletRequest request = (HttpServletRequest) webRequest.getNativeRequest();
-        HttpSession session = request.getSession(false);
-
-        if (session == null) {
-            throw new CustomException(ErrorCode.UNAUTHORIZED_ACCESS);
+                                  WebDataBinderFactory binderFactory) {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication != null && authentication.getPrincipal() instanceof SessionUser user) {
+            return user.getUserKey();
         }
-
-        SessionUser user = (SessionUser) session.getAttribute("USER_SESSION");
-        if (user == null) {
-            throw new CustomException(ErrorCode.UNAUTHORIZED_ACCESS);
-        }
-
-        return user.getUserKey();
+        throw new CustomException(ErrorCode.UNAUTHORIZED_ACCESS);
     }
 }

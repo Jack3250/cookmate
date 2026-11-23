@@ -11,13 +11,22 @@ const useUserStore = create(
       isLoggedIn: false,   // 로그인 여부
       isInitialized: false,// 앱 실행 시 세션 복원(확인) 완료 여부
       theme: 'light',      // 다크모드 여부
+      sessionVersion: 0,   // 이전 세션에서 보낸 요청의 401을 구분
 
       // 액션 (Actions) - 상태를 변경하는 함수들
       // 로그인: 유저 정보를 받아서 저장
-      login: (userData) => set({ user: userData, isLoggedIn: true }),
+      login: (userData) => set((state) => ({
+        user: userData,
+        isLoggedIn: true,
+        sessionVersion: state.sessionVersion + 1,
+      })),
       
       // 로그아웃: 정보를 싹 비움
-      logout: () => set({ user: null, isLoggedIn: false }),
+      logout: () => set((state) => state.isLoggedIn ? {
+        user: null,
+        isLoggedIn: false,
+        sessionVersion: state.sessionVersion + 1,
+      } : state),
       
       // 세션 확인 완료 상태로 변경
       setInitialized: (status) => set({ isInitialized: status }),

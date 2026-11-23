@@ -1,9 +1,11 @@
 import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import toast from 'react-hot-toast';
 
 import useUserStore from '../../stores/useUserStore';
 import { logoutApi } from '../../api/userApi';
-import { gfnToast } from '../../utils/toastUtils';
+import { gfnError } from '../../utils/toastUtils';
+import { useMessageStore } from '../../stores/useMessageStore';
 import logo from '../../assets/common/Logo.png';
 
 function Navbar() {
@@ -13,16 +15,20 @@ function Navbar() {
   const theme = useUserStore((state) => state.theme);
   const toggleTheme = useUserStore((state) => state.toggleTheme);
   const isLoggedIn = useUserStore((state) => state.isLoggedIn);
+  const isAdmin = useUserStore((state) => state.user?.userRoleCd === '02');
   const logoutStore = useUserStore((state) => state.logout);
   
   const handleLogout = async () => {
     try {
       await logoutApi();
       logoutStore();
-      gfnToast("logout.success"); 
+      const message = useMessageStore.getState().getMsgText("logout.success");
+      toast.success(message || "로그아웃했습니다.");
       navigate("/main");
     } catch (error) {
-      console.error("로그아웃 실패:", error);
+      if (error.response?.status === 403) {
+        gfnError("로그아웃 요청을 확인하지 못했습니다. 다시 시도해 주세요.");
+      }
     }
   };
 
@@ -46,8 +52,7 @@ function Navbar() {
         
         {isLoggedIn ? (
           <>
-            <Link className="hover:text-primary transition-colors" to="/mypage">내정보</Link>
-            <span className="text-gray-400">|</span>
+            {isAdmin && <span>관리자</span>}
             <button className="hover:text-primary transition-colors" onClick={handleLogout}>로그아웃</button>
           </>
         ) : (

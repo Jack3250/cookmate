@@ -38,6 +38,20 @@ public interface UserMapper {
      */
     UserDTO.UserInfo selectUserInfo(String loginId);
 
+    /**
+     * TO-BE 로그인 자격증명 및 회원 상태 조회
+     * @param loginId 로그인 아이디
+     * @return 로그인 계정 정보
+     */
+    UserDTO.LoginAccount selectLoginAccount(String loginId);
+
+    /**
+     * 외부 회원 키로 정상 회원의 세션 정보를 조회
+     * @param userKey 회원 키
+     * @return 로그인 응답 및 세션 정보
+     */
+    UserDTO.UserInfo selectActiveSessionUser(String userKey);
+
     /*
      * =======================
      * 계정 찾기 (아이디/비밀번호)

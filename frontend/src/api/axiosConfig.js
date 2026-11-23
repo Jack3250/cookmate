@@ -1,4 +1,5 @@
 import axios from 'axios';
+import useUserStore from '../stores/useUserStore';
 import { gfnError, gfnValidationError } from '../utils/toastUtils';
 import { selectValidationError } from '../utils/validationUtils';
 
@@ -11,6 +12,15 @@ const client = axios.create({
   }
 });
 
+client.interceptors.request.use(async (config) => {
+  config.cookmateSessionVersion = useUserStore.getState().sessionVersion;
+  if (['post', 'put', 'patch', 'delete'].includes(config.method)) {
+    const { data } = await client.get('/users/csrf', { signal: config.signal });
+    config.headers.set(data.headerName, data.token);
+  }
+  return config;
+});
+
 // 전역 에러 핸들링을 위한 응답 인터셉터
 client.interceptors.response.use(
   (response) => {
@@ -18,8 +28,14 @@ client.interceptors.response.use(
     return response;
   },
   (error) => {
+    if (axios.isCancel(error)) return Promise.reject(error);
+
     if (error.response) {
       const { data, status } = error.response;
+      const { sessionVersion, logout } = useUserStore.getState();
+      if (status === 401 && error.config?.cookmateSessionVersion === sessionVersion) {
+        logout();
+      }
       
       // 401, 403 등은 인증/인가 처리 로직(컴포넌트 단)과 겹칠 수 있으므로 제외하거나 상황에 맞게 처리
       if (status !== 401 && status !== 403 && status !== 404) {

@@ -1,18 +1,33 @@
 package com.cookmate.cookmate_web.domain.users.controller;
 
+import com.cookmate.cookmate_web.domain.global.error.ErrorResponse;
+import com.cookmate.cookmate_web.domain.users.dto.SessionUser;
 import com.cookmate.cookmate_web.domain.users.dto.UserDTO;
 import com.cookmate.cookmate_web.domain.users.service.UserService;
-import jakarta.servlet.http.HttpSession;
-import jakarta.validation.Valid;
-import lombok.RequiredArgsConstructor;
-import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.*;
-import org.springframework.web.multipart.MultipartFile;
-import org.springframework.http.MediaType;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import com.cookmate.cookmate_web.domain.users.dto.SessionUser;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.boot.autoconfigure.web.ServerProperties;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.authentication.AccountStatusException;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.authentication.session.SessionAuthenticationStrategy;
+import org.springframework.security.web.context.SecurityContextRepository;
+import org.springframework.security.web.csrf.CsrfToken;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.time.Duration;
 
 /**
  * @file        UserController.java
@@ -25,6 +40,7 @@ import com.cookmate.cookmate_web.domain.users.dto.SessionUser;
  * 수정일           수정자          수정내용
  * -------------------------------------------------------
  * 2026-01-17      강보람          최초 생성
+ * 2026-11-23      강보람          로그인과 세션 복구를 Spring Security에 연계
  * </pre>
  */
 
@@ -33,7 +49,13 @@ import com.cookmate.cookmate_web.domain.users.dto.SessionUser;
 @RequiredArgsConstructor
 public class UserController {
 
+    private static final int REMEMBER_ME_SECONDS = (int) Duration.ofDays(30).toSeconds();
+
     private final UserService userService;
+    private final AuthenticationManager authenticationManager;
+    private final SessionAuthenticationStrategy loginSessionStrategy;
+    private final SecurityContextRepository securityContexts;
+    private final ServerProperties serverProperties;
 
     /*
      * =======================
@@ -85,66 +107,74 @@ public class UserController {
     }
 
     /**
-     * 로그인
+     * 로그인 후 자격증명을 제외한 회원 정보를 세션에 저장
      * @param loginRequest 아이디, 비밀번호 및 유지 여부
+     * @param request 현재 요청
+     * @param response 세션 쿠키를 설정할 응답
      * @return 로그인 회원 정보
      */
     @PostMapping("/login")
     public ResponseEntity<UserDTO.UserInfo> login(
-            @Valid @RequestBody UserDTO.LoginRequest loginRequest, 
-            HttpServletRequest request, 
+            @Valid @RequestBody UserDTO.LoginRequest loginRequest,
+            HttpServletRequest request,
             HttpServletResponse response) {
-        
-        UserDTO.UserInfo userInfo = userService.login(loginRequest);
-        HttpSession session = request.getSession(false);
-        
-        // 로그인 상태 유지 처리 (JSESSIONID 쿠키 수명 연장)
-        if (session != null) {
-            Cookie cookie = new Cookie("JSESSIONID", session.getId());
-            cookie.setPath("/");
-            if (loginRequest.isKeepLoggedIn()) {
-                cookie.setMaxAge(60 * 60 * 24 * 30); // 30일 (초 단위)
-                session.setMaxInactiveInterval(60 * 60 * 24 * 30); // 서버 세션 만료도 30일로 연장
-            } else {
-                cookie.setMaxAge(-1); // 브라우저 종료 시 소멸
-            }
-            response.addCookie(cookie);
+        Authentication verified = authenticationManager.authenticate(
+                UsernamePasswordAuthenticationToken.unauthenticated(loginRequest.getLoginId(), loginRequest.getPswd()));
+        UserDTO.UserInfo user = userService.findActiveSessionUser(verified.getName());
+        if (user == null) {
+            throw new BadCredentialsException("Login failed");
         }
 
-        return ResponseEntity.ok(userInfo);
+        Authentication sessionAuthentication = userService.sessionAuthentication(user);
+        loginSessionStrategy.onAuthentication(sessionAuthentication, request, response);
+        SecurityContext context = SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(sessionAuthentication);
+        SecurityContextHolder.setContext(context);
+        securityContexts.saveContext(context, request, response);
+
+        Duration timeout = serverProperties.getServlet().getSession().getTimeout();
+        request.getSession().setMaxInactiveInterval(Math.toIntExact(timeout.toSeconds()));
+        if (loginRequest.isKeepLoggedIn() && "01".equals(user.getUserRoleCd())) {
+            extendMemberSession(request, response);
+        }
+
+        return ResponseEntity.ok(user);
     }
 
-    /**
-     * 로그아웃
-     * @param session 세션
-     * @return ok 응답상태
-     */
-    @PostMapping("/logout")
-    public ResponseEntity<Void> logout(HttpServletRequest request, HttpServletResponse response) {
-        HttpSession session = request.getSession(false);
-        if (session != null) {
-            session.invalidate(); // 세션 무효화
-        }
-        
-        // JSESSIONID 쿠키 삭제
-        Cookie cookie = new Cookie("JSESSIONID", null);
+    private void extendMemberSession(HttpServletRequest request, HttpServletResponse response) {
+        request.getSession().setMaxInactiveInterval(REMEMBER_ME_SECONDS);
+        Cookie cookie = new Cookie("JSESSIONID", request.getSession().getId());
         cookie.setPath("/");
-        cookie.setMaxAge(0);
+        cookie.setHttpOnly(true);
+        cookie.setSecure(request.isSecure() || request.getServletContext().getSessionCookieConfig().isSecure());
+        cookie.setMaxAge(REMEMBER_ME_SECONDS);
         response.addCookie(cookie);
-        
-        return ResponseEntity.ok().build();
     }
 
     /**
-     * 내 정보 조회 (새로고침 시 세션 복구용)
+     * 새로고침 시 서버에서 재확인한 로그인 정보를 반환
+     * @param user 검증된 세션 회원
+     * @return 로그인 회원 정보
      */
     @GetMapping("/me")
-    public ResponseEntity<SessionUser> getMe(HttpSession session) {
-        SessionUser user = (SessionUser) session.getAttribute("USER_SESSION");
-        if (user == null) {
-            return ResponseEntity.status(401).build();
-        }
-        return ResponseEntity.ok(user);
+    public SessionUser getMe(@AuthenticationPrincipal SessionUser user) {
+        return user;
+    }
+
+    /**
+     * 쓰기 요청에 사용할 세션 CSRF 토큰 반환
+     * @param token 현재 요청의 CSRF 토큰
+     * @return 토큰과 요청 헤더 정보
+     */
+    @GetMapping("/csrf")
+    public CsrfToken csrf(CsrfToken token) {
+        return token;
+    }
+
+    @ExceptionHandler({BadCredentialsException.class, AccountStatusException.class})
+    public ResponseEntity<ErrorResponse> handleLoginFailure() {
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(
+                ErrorResponse.of("아이디 또는 비밀번호가 올바르지 않습니다.", HttpStatus.UNAUTHORIZED.value()));
     }
 
     /*

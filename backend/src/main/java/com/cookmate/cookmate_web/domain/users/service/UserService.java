@@ -6,7 +6,11 @@ import com.cookmate.cookmate_web.domain.global.error.ErrorCode;
 import com.cookmate.cookmate_web.domain.users.dto.SessionUser;
 import com.cookmate.cookmate_web.domain.users.dto.UserDTO;
 import com.cookmate.cookmate_web.domain.users.mapper.UserMapper;
-import jakarta.servlet.http.HttpSession;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.AuthorityUtils;
+import org.springframework.security.core.userdetails.User;
+import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -35,7 +39,6 @@ public class UserService {
 
     private final UserMapper userMapper;
     private final PasswordEncoder passwordEncoder;
-    private final HttpSession httpSession;
     private final FileService fileService;
 
     /*
@@ -74,23 +77,44 @@ public class UserService {
     }
 
     /**
-     * 로그인
-     * @param loginRequest 아이디, 비밀번호
-     * @return 로그인 회원 정보
+     * Spring Security의 BCrypt 검증에 사용할 계정 조회
+     * @param loginId 로그인 아이디
+     * @return 내부 회원 키와 검증용 해시를 담은 계정
      */
-    public UserDTO.UserInfo login(UserDTO.LoginRequest loginRequest) {
-        // 아이디 없음
-        UserDTO.UserInfo user = userMapper.selectUserInfo(loginRequest.getLoginId());
-
-        // 비밀번호 비교 (입력 비번 vs DB 암호화 비번)
-        if (!passwordEncoder.matches(loginRequest.getPswd(), user.getPswd())) {
-            throw new CustomException(ErrorCode.PASSWORD_NOT_MATCH);
+    public UserDetails loadLoginAccount(String loginId) {
+        UserDTO.LoginAccount account = userMapper.selectLoginAccount(loginId);
+        if (account == null) {
+            throw new UsernameNotFoundException("Login failed");
         }
 
-        // 세션에 사용자 정보 저장
-        httpSession.setAttribute("USER_SESSION", new SessionUser(user));
+        boolean active = "01".equals(account.getUserStatusCd()) && "N".equals(account.getDelYn())
+                && ("01".equals(account.getUserRoleCd()) || "02".equals(account.getUserRoleCd()));
 
-        return user;
+        return User.withUsername(account.getUserKey())
+                .password(account.getPswd())
+                .roles("02".equals(account.getUserRoleCd()) ? "ADMIN" : "USER")
+                .disabled(!active)
+                .build();
+    }
+
+    /**
+     * 세션에 연결할 정상 회원 조회
+     * @param userKey 회원 키
+     * @return 현재 유효한 회원 정보
+     */
+    public UserDTO.UserInfo findActiveSessionUser(String userKey) {
+        return userMapper.selectActiveSessionUser(userKey);
+    }
+
+    /**
+     * 자격증명을 제거한 세션 인증 객체 생성
+     * @param user 서버에서 조회한 정상 회원
+     * @return 세션 인증 객체
+     */
+    public UsernamePasswordAuthenticationToken sessionAuthentication(UserDTO.UserInfo user) {
+        String role = "02".equals(user.getUserRoleCd()) ? "ROLE_ADMIN" : "ROLE_USER";
+        return UsernamePasswordAuthenticationToken.authenticated(
+                new SessionUser(user), null, AuthorityUtils.createAuthorityList(role));
     }
 
     /*

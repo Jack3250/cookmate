@@ -1,5 +1,6 @@
 package com.cookmate.cookmate_web.domain.users.dto;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.Getter;
 
 import java.io.Serializable;
@@ -20,6 +21,9 @@ import java.io.Serializable;
 
 @Getter
 public class SessionUser implements Serializable {
+    @JsonIgnore
+    private final Long userSn;
+    private final String userRoleCd;
     private final String loginId;
     private final String userNm;
     private final String nickname;
@@ -27,6 +31,8 @@ public class SessionUser implements Serializable {
     private final String email;
 
     public SessionUser(UserDTO.UserInfo user) {
+        this.userSn = user.getUserSn();
+        this.userRoleCd = user.getUserRoleCd();
         this.loginId = user.getLoginId();
         this.userNm = user.getUserNm();
         this.nickname = user.getNickname();
