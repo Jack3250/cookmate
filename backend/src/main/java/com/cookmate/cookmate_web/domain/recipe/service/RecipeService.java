@@ -4,7 +4,6 @@ import com.cookmate.cookmate_web.domain.common.util.KeygenUtil;
 import com.cookmate.cookmate_web.domain.file.service.FileService;
 import com.cookmate.cookmate_web.domain.global.error.CustomException;
 import com.cookmate.cookmate_web.domain.global.error.ErrorCode;
-import com.cookmate.cookmate_web.domain.common.dto.LikeDTO;
 import com.cookmate.cookmate_web.domain.recipe.dto.RecipeRequestDTO;
 import com.cookmate.cookmate_web.domain.recipe.dto.RecipeResponseDTO;
 import com.cookmate.cookmate_web.domain.recipe.mapper.RecipeMapper;
@@ -406,24 +405,15 @@ public class RecipeService {
     /**
      * 레시피 좋아요 토글
      * @param recipeId 레시피 ID
-     * @param userKey 유저 키
+     * @param userSn 인증 회원 일련번호
      * @return 현재 좋아요 상태 (true: 좋아요 상태, false: 취소 상태)
      */
     @Transactional
-    public boolean toggleRecipeLike(String recipeId, String userKey) {
-        RecipeResponseDTO.Detail recipe = recipeMapper.retrieveRecipeInfo(recipeId);
-        if (recipe == null) {
+    public boolean toggleRecipeLike(String recipeId, Long userSn) {
+        Boolean liked = recipeMapper.toggleRecipeLike(recipeId, userSn);
+        if (liked == null) {
             throw new CustomException(ErrorCode.RECIPE_NOT_FOUND);
         }
-
-        LikeDTO.Request likeRequest = LikeDTO.Request.builder()
-                .tgtSeq(recipe.getRecipeSeq())
-                .tgtTy("RECIPE")
-                .userKey(userKey)
-                .build();
-
-        LikeDTO.Response response = recipeMapper.upsertLike(likeRequest);
-        return response != null && response.getLikeStatus() == 1;
+        return liked;
     }
-
 }

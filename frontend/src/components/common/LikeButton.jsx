@@ -5,9 +5,10 @@ import React from 'react';
  * @param {boolean} isLiked 좋아요 여부
  * @param {number} likeCnt 좋아요 수
  * @param {function} onClick 클릭 핸들러
+ * @param {boolean} disabled 요청 처리 중 클릭 비활성화
  * @param {string} size 버튼 크기 ('sm', 'md', 'lg') 기본값: 'lg'
  */
-function LikeButton({ isLiked, likeCnt, onClick, size = 'lg' }) {
+function LikeButton({ isLiked, likeCnt, onClick, disabled = false, size = 'lg' }) {
   // 사이즈별 스타일 정의
   const sizeStyles = {
     sm: {
@@ -31,7 +32,11 @@ function LikeButton({ isLiked, likeCnt, onClick, size = 'lg' }) {
 
   return (
     <button
+      type="button"
       onClick={onClick}
+      disabled={disabled}
+      aria-pressed={isLiked}
+      aria-label="좋아요"
       className={`flex flex-col items-center justify-center rounded-full transition-all duration-300 shadow-sm border-2 ${currentSize.button} ${
         isLiked
           ? 'bg-red-50 border-red-200 dark:bg-red-900/20 dark:border-red-900/50 hover:bg-red-100'

@@ -122,37 +122,6 @@
         <include refid="recipeReadJoins" />
     </select>
 
-    <!-- P0-05/P0-06 전까지 기존 쓰기 호출의 조회를 별도로 유지한다. -->
-    <select id="retrieveRecipeInfo" parameterType="string" resultType="com.cookmate.cookmate_web.domain.recipe.dto.RecipeResponseDTO$Detail">
-        /* RecipeMapper.retrieveRecipeInfo : 레시피 정보 상세 조회 */
-        SELECT R.RECIPE_SEQ
-             , R.RECIPE_ID
-             , R.RECIPE_TTL
-             , R.DISH_NM
-             , R.RECIPE_CN
-             , R.COOKING_TIME
-             , R.RECIPE_DIFFICULT_CD
-             , R.CATEGORY_CD
-             , R.VIEW_CNT
-             , ( SELECT COUNT(TGT_SEQ)
-                 FROM LIKES
-                 WHERE TGT_SEQ = R.RECIPE_SEQ
-                   AND TGT_TY = 'RECIPE'
-                   AND DEL_YN = 'N'
-                ) AS LIKE_CNT
-             , U.USER_NM AS WRITER_NAME
-             , R.REG_DT
-             , R.RECIPE_STATUS
-             , R.OPEN_YN
-             , R.FILE_GRP_ID
-        FROM RECIPE R
-        INNER JOIN USERS U
-            ON R.RGTR_KEY = U.USER_KEY
-            AND U.DEL_YN = 'N'
-        WHERE R.RECIPE_ID = #{recipeId}
-          AND R.DEL_YN = 'N'
-    </select>
-
     <select id="selectRecipeIngredientList" resultType="com.cookmate.cookmate_web.domain.recipe.dto.RecipeResponseDTO$Ingredient">
         SELECT ingrd_nm, ingrd_amt, ingrd_unt
         FROM rc_ingredient
@@ -304,22 +273,19 @@
     </insert>
 
 
-    <select id="upsertLike"
-            parameterType="com.cookmate.cookmate_web.domain.common.dto.LikeDTO$Request"
-            resultType="com.cookmate.cookmate_web.domain.common.dto.LikeDTO$Response">
-        /* RecipeMapper.upsertLike : 좋아요 등록/수정 (UPSERT) */
-        INSERT INTO LIKES (TGT_SEQ, USER_SEQ, TGT_TY, CRET_DT, DEL_YN)
-        VALUES ( #{tgtSeq}
-               , (SELECT USER_SEQ FROM USERS WHERE USER_KEY = #{userKey} AND DEL_YN = 'N')
-               , #{tgtTy}
-               , CURRENT_TIMESTAMP
-               , 'N')
-        ON CONFLICT (TGT_SEQ, USER_SEQ, TGT_TY)
-            DO UPDATE SET DEL_YN = CASE WHEN LIKES.DEL_YN = 'N' THEN 'Y' ELSE 'N' END
-        RETURNING CASE
-                      WHEN LIKES.DEL_YN = 'N' THEN 1
-                      ELSE -1
-            END AS LIKE_STATUS
+    <select id="toggleRecipeLike" resultType="boolean" affectData="true" flushCache="true" useCache="false">
+        WITH eligible_recipe AS (
+            SELECT r.recipe_sn
+            FROM rc_recipe r
+            WHERE r.recipe_id = #{recipeId} AND <include refid="publicRecipe" />
+            <!-- 공개 전환·논리삭제와 토글의 순서를 보장한다. -->
+            FOR SHARE OF r
+        )
+        INSERT INTO cm_likes (tgt_sn, user_sn, tgt_ty_cd)
+        SELECT recipe_sn, #{userSn}, '01' FROM eligible_recipe
+        ON CONFLICT (tgt_sn, user_sn, tgt_ty_cd) DO UPDATE
+            SET del_yn = CASE WHEN cm_likes.del_yn = 'N' THEN 'Y' ELSE 'N' END
+        RETURNING del_yn = 'N'
     </select>
 
 </mapper>

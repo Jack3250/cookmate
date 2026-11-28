@@ -1,6 +1,5 @@
 package com.cookmate.cookmate_web.domain.recipe.mapper;
 
-import com.cookmate.cookmate_web.domain.common.dto.LikeDTO;
 import com.cookmate.cookmate_web.domain.recipe.dto.RecipeRequestDTO;
 import com.cookmate.cookmate_web.domain.recipe.dto.RecipeResponseDTO;
 import com.cookmate.cookmate_web.domain.recipe.dto.RecipeWriteDTO;
@@ -61,13 +60,6 @@ public interface RecipeMapper {
      */
     RecipeResponseDTO.Detail incrementViewAndGetDetail(@Param("recipeId") String recipeId, @Param("userSn") Long userSn);
 
-    /**
-     * 기존 쓰기 호출에서 사용한 레시피 조회
-     * @param recipeId 레시피 ID
-     * @return 레시피 상세 정보
-     */
-    RecipeResponseDTO.Detail retrieveRecipeInfo(String recipeId);
-
     RecipeWriteDTO.Row lockOwnedRecipe(@Param("recipeId") String recipeId, @Param("userSn") Long userSn);
     boolean isActiveCode(@Param("group") String group, @Param("value") String value);
     int insertRecipeInfo(RecipeWriteDTO.Parent recipe);
@@ -101,8 +93,9 @@ public interface RecipeMapper {
 
     /**
      * 좋아요 신규 등록 및 상태 변경
-     * @param request 좋아요 토글 요청 데이터
-     * @return 변경된 좋아요 상태
+     * @param recipeId 외부 레시피 ID
+     * @param userSn 인증 회원 일련번호
+     * @return 변경된 좋아요 상태. 공개·작성완료 레시피가 아니면 null
      */
-    LikeDTO.Response upsertLike(LikeDTO.Request request);
+    Boolean toggleRecipeLike(@Param("recipeId") String recipeId, @Param("userSn") Long userSn);
 }

@@ -1,7 +1,6 @@
 package com.cookmate.cookmate_web.domain.recipe.controller;
 
 import com.cookmate.cookmate_web.domain.file.service.FileService;
-import com.cookmate.cookmate_web.domain.global.annotation.LoginUser;
 import com.cookmate.cookmate_web.domain.global.error.CustomException;
 import com.cookmate.cookmate_web.domain.global.error.ErrorCode;
 import com.cookmate.cookmate_web.domain.global.error.ErrorResponse;
@@ -156,7 +155,7 @@ public class RecipeController {
      * @return 현재 좋아요 상태 (true: 좋아요, false: 취소)
      */
     @PostMapping("/{recipeId}/like")
-    public ResponseEntity<Boolean> toggleRecipeLike(@PathVariable String recipeId, @LoginUser String userKey) {
-        return ResponseEntity.ok(recipeService.toggleRecipeLike(recipeId, userKey));
+    public ResponseEntity<Boolean> toggleRecipeLike(@PathVariable String recipeId, @AuthenticationPrincipal SessionUser actor) {
+        return ResponseEntity.ok(recipeService.toggleRecipeLike(recipeId, actor.getUserSn()));
     }
 }

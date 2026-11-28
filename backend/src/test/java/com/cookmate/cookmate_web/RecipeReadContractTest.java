@@ -601,6 +601,129 @@ class RecipeReadContractTest {
         return output.toByteArray();
     }
 
+    @Test
+    void recipeLikeTogglesOneRowAndMatchesListAndDetail() throws Exception {
+        Account author = account("01");
+        Account fan = account("01");
+        Account other = account("01");
+        Browser browser = login(fan);
+        Browser second = login(other);
+        String title = "like-" + shortId();
+        Recipe target = recipe(author, title, "02", "Y", "N", null, LocalDateTime.now(), "01", "02", 4);
+        like(target, fan, "02", "N");
+        like(target, other, "03", "N");
+        assertThat(ok(browser.toggle(target)).booleanValue()).isTrue();
+        LocalDateTime registered = jdbc.queryForObject("""
+                SELECT reg_dt FROM cm_likes WHERE tgt_sn=? AND user_sn=? AND tgt_ty_cd='01'
+                """, LocalDateTime.class, target.sn(), fan.sn());
+        assertThat(ok(browser.toggle(target)).booleanValue()).isFalse();
+        assertThat(ok(browser.toggle(target)).booleanValue()).isTrue();
+        assertThat(ok(second.toggle(target)).booleanValue()).isTrue();
+        assertThat(ok(second.toggle(target)).booleanValue()).isFalse();
+        assertThat(views(target)).isEqualTo(4);
+        assertThat(history(target)).isZero();
+        assertThat(jdbc.queryForList("SELECT del_yn FROM cm_likes WHERE tgt_sn=? AND tgt_ty_cd='01' ORDER BY user_sn",
+                String.class, target.sn())).containsExactly("N", "Y");
+        assertThat(jdbc.queryForObject("SELECT reg_dt FROM cm_likes WHERE tgt_sn=? AND user_sn=? AND tgt_ty_cd='01'",
+                LocalDateTime.class, target.sn(), fan.sn())).isEqualTo(registered);
+        assertThat(ok(browser.get("/recipe/list?searchKeyword=" + title)).path("list").get(0).path("likeCnt").asInt())
+                .isEqualTo(1);
+        JsonNode liked = ok(browser.get(detail(target)));
+        assertThat(liked.path("likeCnt").asInt()).isEqualTo(1);
+        assertThat(liked.path("isLiked").booleanValue()).isTrue();
+        for (Browser viewer : List.of(new Browser(), second)) {
+            JsonNode detail = ok(viewer.get(detail(target)));
+            assertThat(detail.path("likeCnt").asInt()).isEqualTo(1);
+            assertThat(detail.path("isLiked").isBoolean()).isTrue();
+            assertThat(detail.path("isLiked").booleanValue()).isFalse();
+        }
+    }
+
+    @Test
+    void likesRequireSessionCsrfAndPublishedTargetEvenForAdmin() throws Exception {
+        Account admin = account("02");
+        Browser owner = login(admin);
+        Recipe open = recipe(admin, "Open", "02", "Y", "N", null, LocalDateTime.now(), "01", "02", 0);
+        assertThat(new Browser().toggle(open).statusCode()).isEqualTo(401);
+        assertThat(owner.send(HttpRequest.newBuilder(uri("/recipe/" + open.id() + "/like"))
+                .POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(403);
+        Recipe privateRecipe = recipe(admin, "Private", "02", "N", "N", null, LocalDateTime.now(), "01", "02", 0);
+        Recipe draft = recipe(admin, "Draft", "01", "Y", "N", null, LocalDateTime.now(), "01", "02", 0);
+        Recipe deleted = recipe(admin, "Deleted", "02", "Y", "Y", null, LocalDateTime.now(), "01", "02", 0);
+        for (Recipe target : List.of(privateRecipe, draft, deleted, new Recipe(-1, "missing-" + shortId()))) {
+            assertThat(owner.toggle(target).statusCode()).isEqualTo(404);
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM cm_likes WHERE user_sn=?", Integer.class, admin.sn())).isZero();
+    }
+
+    @Test
+    void concurrentLikesPreserveEveryToggleAndEveryMember() throws Exception {
+        Account author = account("01");
+        Recipe target = recipe(author, "Concurrent likes", "02", "Y", "N", null, LocalDateTime.now(), "01", "02", 0);
+        Browser same = login(author);
+        var pool = Executors.newFixedThreadPool(8);
+        try {
+            List<Callable<Boolean>> toggles = new ArrayList<>();
+            for (int i = 0; i < 8; i++) toggles.add(() -> ok(same.toggle(target)).booleanValue());
+            List<Boolean> outcomes = new ArrayList<>();
+            for (var future : pool.invokeAll(toggles)) outcomes.add(future.get());
+            assertThat(outcomes).containsExactlyInAnyOrder(true, true, true, true, false, false, false, false);
+
+            List<Callable<Boolean>> members = new ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                Browser browser = login(account("01"));
+                members.add(() -> ok(browser.toggle(target)).booleanValue());
+            }
+            for (var future : pool.invokeAll(members)) assertThat(future.get()).isTrue();
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(jdbc.queryForList("SELECT del_yn FROM cm_likes WHERE tgt_sn=? AND tgt_ty_cd='01' ORDER BY user_sn",
+                String.class, target.sn())).containsExactly("Y", "N", "N", "N", "N");
+        assertThat(views(target)).isZero();
+        assertThat(history(target)).isZero();
+    }
+
+    @Test
+    void likeRechecksEligibilityAfterConcurrentClosureOrDeletionCommits() throws Exception {
+        Account author = account("01");
+        Browser browser = login(author);
+        var pool = Executors.newSingleThreadExecutor();
+        try {
+            for (boolean delete : List.of(false, true)) {
+                Recipe target = recipe(author, "Race", "02", "Y", "N", null, LocalDateTime.now(), "01", "02", 0);
+                try (var connection = jdbc.getDataSource().getConnection()) {
+                    connection.setAutoCommit(false);
+                    try (var update = connection.prepareStatement(
+                            delete ? "UPDATE rc_recipe SET del_yn='Y' WHERE recipe_sn=?"
+                                   : "UPDATE rc_recipe SET open_yn='N' WHERE recipe_sn=?")) {
+                        update.setLong(1, target.sn());
+                        assertThat(update.executeUpdate()).isEqualTo(1);
+                    }
+                    var request = pool.submit(() -> browser.toggle(target));
+                    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                    boolean blocked = false;
+                    while (!blocked && !request.isDone() && System.nanoTime() < deadline) {
+                        blocked = Boolean.TRUE.equals(jdbc.queryForObject("""
+                                SELECT EXISTS (
+                                    SELECT FROM pg_stat_activity WHERE pid <> pg_backend_pid()
+                                    AND wait_event_type='Lock' AND query LIKE '%WITH eligible_recipe%'
+                                )
+                                """, Boolean.class));
+                        if (!blocked) TimeUnit.MILLISECONDS.sleep(25);
+                    }
+                    assertThat(blocked).isTrue();
+                    connection.commit();
+                    assertThat(request.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(404);
+                }
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM cm_likes WHERE tgt_sn=? AND tgt_ty_cd='01'",
+                        Integer.class, target.sn())).isZero();
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
     private Recipe recipe(Account owner, String title, String status, String open, String del, Long group,
                           LocalDateTime registered, String category, String difficulty, int viewCount) {
         String id = "r4" + shortId();
@@ -748,6 +871,13 @@ class RecipeReadContractTest {
             return send(HttpRequest.newBuilder(uri(route)).header("Content-Type", "multipart/form-data; boundary=" + boundary)
                     .header(csrf.path("headerName").asText(), csrf.path("token").asText())
                     .method(method, HttpRequest.BodyPublishers.concat(parts.toArray(HttpRequest.BodyPublisher[]::new))));
+        }
+
+        HttpResponse<String> toggle(Recipe recipe) throws Exception {
+            JsonNode csrf = ok(get("/users/csrf"));
+            return send(HttpRequest.newBuilder(uri("/recipe/" + recipe.id() + "/like"))
+                    .header(csrf.path("headerName").asText(), csrf.path("token").asText())
+                    .POST(HttpRequest.BodyPublishers.noBody()));
         }
 
         HttpResponse<String> delete(String route) throws Exception {

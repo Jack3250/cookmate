@@ -11,6 +11,17 @@ import IngredientList from '../../components/recipe/IngredientList';
 import StepList from '../../components/recipe/StepList';
 import LikeButton from '../../components/common/LikeButton';
 
+function RecipeLikeButton({ recipeId, recipe }) {
+  const { isLiked, likeCnt, pending, handleLikeClick } = useLike({
+    initialIsLiked: recipe.isLiked,
+    initialLikeCnt: recipe.likeCnt,
+    toggleApi: () => toggleRecipeLike(recipeId),
+    targetName: '레시피'
+  });
+
+  return <LikeButton isLiked={isLiked} likeCnt={likeCnt} disabled={pending} onClick={handleLikeClick} />;
+}
+
 /**
  * 레시피 상세 조회 페이지 컴포넌트
  */
@@ -22,14 +33,6 @@ function RecipeDetailPage() {
   const loading = result?.recipeId !== recipeId;
   const recipe = loading ? null : result.recipe;
   const isLoggedIn = useUserStore((state) => state.isLoggedIn);
-
-  // 좋아요 공통 훅 사용
-  const { isLiked, likeCnt, handleLikeClick } = useLike({
-    initialIsLiked: recipe?.isLiked,
-    initialLikeCnt: recipe?.likeCnt,
-    toggleApi: () => toggleRecipeLike(recipeId),
-    targetName: '레시피'
-  });
 
   // 공통코드 스토어 바인딩
   const fetchCodes = useCodeStore((state) => state.fetchCodes);
@@ -157,12 +160,7 @@ function RecipeDetailPage() {
 
       {/* 좋아요 및 소셜 액션 버튼 영역 */}
       <div className="flex justify-center items-center mt-12 mb-4 border-t border-gray-200 dark:border-zinc-700 pt-10">
-        <LikeButton
-          isLiked={isLiked}
-          likeCnt={likeCnt}
-          onClick={handleLikeClick}
-          size="lg"
-        />
+        <RecipeLikeButton key={recipeId} recipeId={recipeId} recipe={recipe} />
       </div>
 
     </div>
