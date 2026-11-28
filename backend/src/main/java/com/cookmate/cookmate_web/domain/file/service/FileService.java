@@ -285,9 +285,7 @@ public class FileService {
     }
 
     private FileDTO.FileGroupInfo findAndLockRecipeAttachment(Long fileGrpSn) {
-        FileDTO.FileGroupInfo group = fileGrpSn == null ? null : fileMapper.selectFileGroupBySn(fileGrpSn);
-        if (group != null) fileMapper.lockFileGroup(group.getFileGrpId());
-        return group;
+        return fileGrpSn == null ? null : fileMapper.lockFileGroupBySn(fileGrpSn);
     }
 
     private FileDTO.FileGroupInfo createGroup(Long userSn) {

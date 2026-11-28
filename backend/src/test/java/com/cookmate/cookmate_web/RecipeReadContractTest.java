@@ -2,6 +2,10 @@
 package com.cookmate.cookmate_web;
 
 import com.cookmate.cookmate_web.domain.file.service.FileService;
+import com.cookmate.cookmate_web.domain.file.service.FileCleanupService;
+import com.cookmate.cookmate_web.domain.file.dto.FileDTO;
+import com.cookmate.cookmate_web.domain.file.mapper.FileMapper;
+import com.cookmate.cookmate_web.domain.users.dto.SessionUser;
 import com.cookmate.cookmate_web.domain.recipe.mapper.RecipeMapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -39,12 +43,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.StreamSupport;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 
 /**
  * @file        RecipeReadContractTest.java
@@ -68,6 +78,7 @@ class RecipeReadContractTest {
         props.add("spring.datasource.username", () -> "cookmate");
         props.add("spring.datasource.password", () -> "");
         props.add("file.upload-dir", STORAGE::toString);
+        props.add("file.cleanup.storage-dir", STORAGE::toString);
     }
 
     @LocalServerPort
@@ -80,6 +91,10 @@ class RecipeReadContractTest {
     private PasswordEncoder passwords;
     @MockitoSpyBean
     private FileService fileService;
+    @Autowired
+    private FileCleanupService fileCleanup;
+    @Autowired
+    private FileMapper fileMapper;
     @MockitoSpyBean
     private RecipeMapper recipeMapper;
 
@@ -471,7 +486,31 @@ class RecipeReadContractTest {
         assertThat(anonymous.get(firstUrl).statusCode()).isEqualTo(200);
         org.mockito.Mockito.reset(recipeMapper);
 
-        assertThat(owner.write("PUT", "/recipe/update", replacement, Map.of("mainImage", png())).statusCode()).isEqualTo(200);
+        Long firstSn = jdbc.queryForObject("SELECT file_sn FROM cm_file_detail WHERE file_id=?", Long.class, firstId);
+        Long firstGroupSn = jdbc.queryForObject("SELECT file_grp_sn FROM cm_file_group WHERE file_grp_id=?", Long.class, firstGroup);
+        var oldAttachment = new FileDTO.CleanupCandidate(firstSn, firstGroupSn);
+        var attached = new CountDownLatch(1);
+        var continueUpdate = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            Object result = invocation.callRealMethod();
+            attached.countDown();
+            if (!continueUpdate.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Fixture update was not released");
+            return result;
+        }).when(fileService).reviseRecipeAttachment(eq(firstGroupSn), eq(firstGroup), eq(true),
+                anyList(), isNull(), any(SessionUser.class));
+
+        var writer = Executors.newSingleThreadExecutor();
+        try {
+            var update = writer.submit(() -> owner.write("PUT", "/recipe/update", replacement, Map.of("mainImage", png())));
+            assertThat(attached.await(8, TimeUnit.SECONDS)).isTrue();
+            assertThat(fileCleanup.deleteExpiredFile(oldAttachment, fileMapper.selectCleanupCutoff())).isFalse();
+            continueUpdate.countDown();
+            assertThat(update.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
+        } finally {
+            continueUpdate.countDown();
+            writer.shutdownNow();
+            org.mockito.Mockito.reset(fileService);
+        }
         JsonNode after = ok(owner.get(detail(recipe)));
         assertThat(after.path("fileGrpId").asText()).isNotEqualTo(firstGroup);
         assertThat(after.path("mainImageUrls").size()).isEqualTo(2);
@@ -497,6 +536,13 @@ class RecipeReadContractTest {
                 WHERE h.recipe_sn=?
                 """, String.class, recipe.sn());
         assertThat(historicalFiles).hasSize(3);
+        Files.writeString(STORAGE.resolve(".cookmate-tobe-storage"), "cookmate-tobe");
+        LocalDateTime cutoff = fileMapper.selectCleanupCutoff();
+        jdbc.update("UPDATE cm_file_detail SET del_yn='Y', reg_dt=?, del_dt=? WHERE file_sn=?", cutoff.minusDays(1), cutoff, firstSn);
+        assertThat(fileMapper.selectCleanupCandidates(cutoff, 0)).doesNotContain(oldAttachment);
+        assertThat(fileCleanup.deleteExpiredFile(oldAttachment, cutoff)).isFalse();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM cm_file_detail WHERE file_sn=?", Integer.class, firstSn))
+                .isEqualTo(1);
         for (String path : historicalFiles) {
             assertThat(Files.readAllBytes(STORAGE.resolve(path))).isEqualTo(png());
         }

@@ -22,10 +22,19 @@
         FOR UPDATE
     </select>
 
-    <select id="selectFileGroupBySn" resultType="com.cookmate.cookmate_web.domain.file.dto.FileDTO$FileGroupInfo">
+    <sql id="groupBySn">
         SELECT file_grp_sn, file_grp_id, file_path, rgtr_sn
-        FROM cm_file_group
-        WHERE file_grp_sn = #{fileGrpSn}
+        FROM cm_file_group WHERE file_grp_sn = #{fileGrpSn}
+    </sql>
+
+    <select id="lockFileGroupBySn" resultType="com.cookmate.cookmate_web.domain.file.dto.FileDTO$FileGroupInfo">
+        <include refid="groupBySn" />
+        FOR UPDATE
+    </select>
+
+    <select id="lockCleanupGroup" resultType="com.cookmate.cookmate_web.domain.file.dto.FileDTO$FileGroupInfo">
+        <include refid="groupBySn" />
+        FOR UPDATE SKIP LOCKED
     </select>
 
     <update id="deleteFileGroup">
@@ -60,12 +69,18 @@
         WHERE d.file_id = #{fileId} AND d.del_yn = 'N' AND g.del_yn = 'N'
     </select>
 
+    <sql id="fileHistoryGroups">
+        SELECT file_grp_sn FROM us_users_hst
+        UNION ALL SELECT file_grp_sn FROM rc_recipe_hst
+        UNION ALL SELECT file_grp_sn FROM rc_recipe_step_hst
+        UNION ALL SELECT file_grp_sn FROM rc_recipe_review_hst
+        UNION ALL SELECT file_grp_sn FROM bd_posts_hst
+    </sql>
+
     <sql id="fileHistoryReference">
-        EXISTS (SELECT 1 FROM us_users_hst WHERE file_grp_sn = #{fileGrpSn})
-        OR EXISTS (SELECT 1 FROM rc_recipe_hst WHERE file_grp_sn = #{fileGrpSn})
-        OR EXISTS (SELECT 1 FROM rc_recipe_step_hst WHERE file_grp_sn = #{fileGrpSn})
-        OR EXISTS (SELECT 1 FROM rc_recipe_review_hst WHERE file_grp_sn = #{fileGrpSn})
-        OR EXISTS (SELECT 1 FROM bd_posts_hst WHERE file_grp_sn = #{fileGrpSn})
+        EXISTS (
+            SELECT 1 FROM (<include refid="fileHistoryGroups" />) h WHERE h.file_grp_sn = #{fileGrpSn}
+        )
     </sql>
 
     <select id="hasFileHistory" resultType="boolean">
@@ -115,13 +130,58 @@
         WHERE file_grp_sn = #{fileGrpSn} AND del_yn = 'N'
     </update>
 
-    <select id="selectOldDeletedFiles" resultType="com.cookmate.cookmate_web.domain.file.dto.FileDTO$FileDetailInfo">
-        SELECT file_grp_sn, file_id, file_save_nm
-        FROM cm_file_detail WHERE del_yn = 'Y' AND del_dt &lt; CAST(#{standardDt} AS TIMESTAMP)
+    <sql id="protectedGroups">
+        SELECT file_grp_sn FROM us_users
+        UNION ALL SELECT file_grp_sn FROM rc_recipe
+        UNION ALL SELECT file_grp_sn FROM rc_recipe_step
+        UNION ALL SELECT file_grp_sn FROM rc_recipe_review
+        UNION ALL SELECT file_grp_sn FROM bd_posts
+        UNION ALL <include refid="fileHistoryGroups" />
+    </sql>
+
+    <sql id="expiredDetail">
+        d.del_yn = 'Y' AND ISFINITE(d.del_dt) AND ISFINITE(d.reg_dt)
+        AND d.del_dt &gt;= d.reg_dt AND d.del_dt &lt;= #{cutoff}
+    </sql>
+
+    <select id="selectCleanupCutoff" resultType="java.time.LocalDateTime">
+        SELECT LOCALTIMESTAMP - INTERVAL '30 days'
+    </select>
+
+    <select id="selectCleanupCandidates" resultType="com.cookmate.cookmate_web.domain.file.dto.FileDTO$CleanupCandidate">
+        SELECT d.file_sn, d.file_grp_sn
+        FROM cm_file_detail d
+        JOIN cm_file_group g ON g.file_grp_sn = d.file_grp_sn
+        WHERE d.file_sn &gt; #{after} AND <include refid="expiredDetail" />
+          AND NOT EXISTS (
+              SELECT 1 FROM (<include refid="protectedGroups" />) p WHERE p.file_grp_sn = d.file_grp_sn
+          )
+        ORDER BY d.file_sn
+        LIMIT 100
+    </select>
+
+    <select id="lockCleanupDetail" resultType="com.cookmate.cookmate_web.domain.file.dto.FileDTO$FileDetailInfo">
+        SELECT d.file_sn, d.file_save_nm, d.file_ext
+        FROM cm_file_detail d
+        WHERE d.file_sn = #{fileSn} AND d.file_grp_sn = #{fileGrpSn} AND <include refid="expiredDetail" />
+        FOR UPDATE OF d
+    </select>
+
+    <select id="hasCleanupReference" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM (<include refid="protectedGroups" />) p WHERE p.file_grp_sn = #{fileGrpSn})
+    </select>
+
+    <select id="hasOtherStorageEntry" resultType="boolean">
+        SELECT EXISTS (
+            SELECT 1 FROM cm_file_detail d
+            JOIN cm_file_group g ON g.file_grp_sn = d.file_grp_sn
+            WHERE d.file_sn &lt;&gt; #{fileSn} AND g.file_path = #{folder} AND d.file_save_nm = #{savedName}
+        )
     </select>
 
     <delete id="deletePhysicalFileDetail">
-        DELETE FROM cm_file_detail WHERE file_id = #{fileId} AND del_yn = 'Y'
+        DELETE FROM cm_file_detail d
+        WHERE d.file_sn = #{fileSn} AND d.file_grp_sn = #{fileGrpSn} AND <include refid="expiredDetail" />
     </delete>
 
 </mapper>

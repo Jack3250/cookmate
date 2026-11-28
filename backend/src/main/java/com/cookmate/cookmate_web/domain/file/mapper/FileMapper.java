@@ -4,6 +4,7 @@ import com.cookmate.cookmate_web.domain.file.dto.FileDTO;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 /**
@@ -38,11 +39,14 @@ public interface FileMapper {
     FileDTO.FileGroupInfo lockFileGroup(String fileGrpId);
 
     /**
-     * 물리 정리 경로에서 사용할 그룹 조회
+     * 이력 생성 시 논리삭제 그룹도 포함하여 잠금
      * @param fileGrpSn 파일 그룹 일련번호
      * @return 파일 그룹 정보
      */
-    FileDTO.FileGroupInfo selectFileGroupBySn(Long fileGrpSn);
+    FileDTO.FileGroupInfo lockFileGroupBySn(Long fileGrpSn);
+
+    /** 정리 중인 다른 인스턴스나 업무 트랜잭션이 잠근 그룹은 건너뛴다. */
+    FileDTO.FileGroupInfo lockCleanupGroup(Long fileGrpSn);
 
     /**
      * 삭제된 파일을 포함해 그룹의 마지막 정렬값 조회
@@ -109,16 +113,25 @@ public interface FileMapper {
      */
     void deleteAllFileDetail(Long fileGrpSn);
 
-    /**
-     * 정리 후보 조회
-     * @param standardDt 논리삭제 기준일
-     * @return 파일 상세 목록
-     */
-    List<FileDTO.FileDetailInfo> selectOldDeletedFiles(String standardDt);
+    /** 논리삭제 시각과 같은 DB 세션의 시각 기준으로 계산한 정리 경계. */
+    LocalDateTime selectCleanupCutoff();
 
-    /**
-     * 물리 정리된 상세 메타데이터 제거
-     * @param fileId 외부 파일 ID
-     */
-    void deletePhysicalFileDetail(String fileId);
+    /** 순서대로 다음 후보 묶음을 조회한다. 실제 삭제 전에 상태와 참조를 다시 확인한다. */
+    List<FileDTO.CleanupCandidate> selectCleanupCandidates(@Param("cutoff") LocalDateTime cutoff,
+                                                         @Param("after") long after);
+
+    /** 그룹 행 잠금 이후 현재 파일 상태를 확인하고 파일 행을 잠근다. */
+    FileDTO.FileDetailInfo lockCleanupDetail(@Param("fileSn") Long fileSn, @Param("fileGrpSn") Long fileGrpSn,
+                                           @Param("cutoff") LocalDateTime cutoff);
+
+    /** 논리삭제 여부에 관계없이 현재 콘텐츠와 변경 이력의 참조를 확인한다. */
+    boolean hasCleanupReference(Long fileGrpSn);
+
+    /** 같은 저장 경로를 공유하는 메타데이터가 있으면 해당 파일을 보존한다. */
+    boolean hasOtherStorageEntry(@Param("fileSn") Long fileSn, @Param("folder") String folder,
+                                 @Param("savedName") String savedName);
+
+    /** 디스크 파일 삭제 또는 부재 확인 후 상세 메타데이터를 제거한다. */
+    int deletePhysicalFileDetail(@Param("fileSn") Long fileSn, @Param("fileGrpSn") Long fileGrpSn,
+                                 @Param("cutoff") LocalDateTime cutoff);
 }

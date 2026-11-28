@@ -14,11 +14,15 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.charset.StandardCharsets;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 import static java.nio.file.StandardOpenOption.CREATE_NEW;
@@ -34,6 +38,10 @@ import static java.nio.file.StandardOpenOption.WRITE;
 @Slf4j
 @Component
 class FileStorage {
+
+    private static final String CLEANUP_MARKER = ".cookmate-tobe-storage";
+    private static final Pattern STORED_IMAGE = Pattern.compile(
+            "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(jpg|jpeg|png|gif)");
 
     private final Path root;
 
@@ -104,6 +112,43 @@ class FileStorage {
         return target;
     }
 
+    void verifyCleanupRoot(String configuredRoot) throws IOException {
+        Path declared = Path.of(configuredRoot);
+        if (!declared.isAbsolute() || !declared.normalize().equals(root) || !root.equals(root.toRealPath())) {
+            throw new IOException("Unverified TO-BE storage root");
+        }
+        Path marker = root.resolve(CLEANUP_MARKER);
+        if (!Files.readAttributes(marker, BasicFileAttributes.class, NOFOLLOW_LINKS).isRegularFile()
+                || !marker.equals(marker.toRealPath())) {
+            throw new IOException("Unverified TO-BE storage marker");
+        }
+        try (InputStream input = Files.newInputStream(marker, NOFOLLOW_LINKS)) {
+            if (!"cookmate-tobe".equals(new String(input.readNBytes(32), StandardCharsets.UTF_8).strip())) {
+                throw new IOException("Invalid TO-BE storage marker");
+            }
+        }
+    }
+
+    void deleteExpired(String configuredRoot, String folder, String savedName, String extension) throws IOException {
+        verifyCleanupRoot(configuredRoot);
+        if (folder == null || !folder.matches("[0-9]{4}/[0-9]{2}/[0-9]{2}")
+                || savedName == null || !STORED_IMAGE.matcher(savedName).matches()
+                || !extension(savedName).equals(extension)) {
+            throw new IOException("Unexpected stored image path");
+        }
+
+        try {
+            Path target = directory(folder, false).resolve(relativePath(savedName));
+            if (!Files.readAttributes(target, BasicFileAttributes.class, NOFOLLOW_LINKS).isRegularFile()
+                    || !target.equals(target.toRealPath())) {
+                throw new IOException("Unexpected file type or redirected path");
+            }
+            Files.delete(target);
+        } catch (NoSuchFileException absent) {
+            // 검증된 저장 위치에서 파일 또는 상위 폴더가 이미 제거되었다.
+        }
+    }
+
     void rollback(List<Path> pendingFiles) {
         for (Path path : pendingFiles) {
             try {
@@ -121,7 +166,8 @@ class FileStorage {
         for (Path segment : relative) {
             part = part.resolve(segment);
             if (create && !Files.exists(part, NOFOLLOW_LINKS)) Files.createDirectories(part);
-            if (!Files.isDirectory(part, NOFOLLOW_LINKS) || !part.equals(part.toRealPath())) {
+            if (!Files.readAttributes(part, BasicFileAttributes.class, NOFOLLOW_LINKS).isDirectory()
+                    || !part.equals(part.toRealPath())) {
                 throw new IOException("Invalid upload directory");
             }
         }

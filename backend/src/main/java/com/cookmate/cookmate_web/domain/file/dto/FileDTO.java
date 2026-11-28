@@ -55,6 +55,9 @@ public class FileDTO {
         private boolean contentOwner;
     }
 
+    public record CleanupCandidate(Long fileSn, Long fileGrpSn) {
+    }
+
     public record StoredFile(Path path, String originalName, String imageType) {
     }
 }
