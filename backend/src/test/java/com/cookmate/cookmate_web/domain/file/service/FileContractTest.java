@@ -166,11 +166,7 @@ class FileContractTest {
         String unrelatedId = fileIds(groupSn(unrelated)).get(0);
         Path retained = pathFor(ids.get(0));
         Path retainedByHistory = pathFor(ids.get(1));
-        jdbc.update("""
-                INSERT INTO rc_recipe_hst (recipe_sn,recipe_id,view_cnt,file_grp_sn,rgtr_sn,reg_dt,
-                                           del_yn,recipe_status_cd,open_yn,chg_ymd,chg_hms,chg_se_cd)
-                VALUES (1,?,0,?,?,CURRENT_TIMESTAMP,'N','02','Y','20261123','000000','02')
-                """, "h" + uuid(), groupSn(group), owner.sn());
+
 
         assertThat(stranger.upload(group, List.of(new Part("third.png", png)), null, stranger.csrf()).statusCode())
                 .isEqualTo(403);
@@ -199,8 +195,19 @@ class FileContractTest {
         assertThat(browser.get("/files/view/" + unrelatedId).statusCode()).isEqualTo(200);
         assertThat(retained).exists();
         assertThat(retainedByHistory).exists();
+
+        jdbc.update("""
+                INSERT INTO rc_recipe_hst (recipe_sn,recipe_id,view_cnt,file_grp_sn,rgtr_sn,reg_dt,
+                                           del_yn,recipe_status_cd,open_yn,chg_ymd,chg_hms,chg_se_cd)
+                VALUES (1,?,0,?,?,CURRENT_TIMESTAMP,'N','02','Y','20261123','000000','02')
+                """, "h" + uuid(), groupSn(unrelated), owner.sn());
+        assertThat(browser.delete("/files/delete/" + unrelatedId)).isEqualTo(403);
+        assertThat(browser.delete("/files/delete/group/" + unrelated)).isEqualTo(403);
+        assertThat(browser.upload(unrelated, List.of(new Part("extra.png", png)), null, browser.csrf()).statusCode())
+                .isEqualTo(403);
+        assertThat(browser.get("/files/view/" + unrelatedId).statusCode()).isEqualTo(404);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM rc_recipe_hst WHERE file_grp_sn=?",
-                Integer.class, groupSn(group))).isEqualTo(1);
+                Integer.class, groupSn(unrelated))).isEqualTo(1);
         assertThat(jdbc.queryForList("SELECT del_yn FROM cm_file_detail WHERE file_grp_sn=?", String.class, groupSn(group)))
                 .containsOnly("Y");
     }

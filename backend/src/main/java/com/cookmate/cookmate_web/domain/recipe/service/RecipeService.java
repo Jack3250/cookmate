@@ -8,6 +8,8 @@ import com.cookmate.cookmate_web.domain.common.dto.LikeDTO;
 import com.cookmate.cookmate_web.domain.recipe.dto.RecipeRequestDTO;
 import com.cookmate.cookmate_web.domain.recipe.dto.RecipeResponseDTO;
 import com.cookmate.cookmate_web.domain.recipe.mapper.RecipeMapper;
+import com.cookmate.cookmate_web.domain.recipe.dto.RecipeWriteDTO;
+import com.cookmate.cookmate_web.domain.users.dto.SessionUser;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -16,7 +18,10 @@ import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.multipart.MultipartHttpServletRequest;
 
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 
 /**
@@ -115,112 +120,282 @@ public class RecipeService {
         if (!urls.isEmpty()) recipe.setMainImageUrl(urls.get(0));
     }
 
-    /**
-     * 레시피 정보 등록
-     * @param userKey       로그인 유저 키
-     * @param recipe       저장 요청 데이터
-     * @param mainImage     메인 사진
-     * @param stepImagesMap 단계별 사진 목록
-     * @return 레시피 ID
-     */
+    private static final String INSERTED = "01";
+    private static final String UPDATED = "02";
+    private static final String DELETED = "03";
+
     @Transactional
-    public String insertRecipeInfo(String userKey,
-                                   RecipeRequestDTO.Recipe recipe,
-                                   List<MultipartFile> mainImage,
-                                   Map<Integer, List<MultipartFile>> stepImagesMap) {
-        // 파일 저장
-        String mainFileGrpId = null;
-        if (mainImage != null && !mainImage.isEmpty()) {
-            mainFileGrpId = fileService.saveFile(mainImage, null, userKey);
+    public String insertRecipeInfo(SessionUser actor, RecipeRequestDTO.Recipe request,
+                                   List<MultipartFile> mainImages, Map<Integer, List<MultipartFile>> stepImages) {
+        validateRecipe(request);
+        String id = KeygenUtil.generateKey();
+        RecipeWriteDTO.Values values = recipeValues(null, actor, request, mainImages);
+        RecipeWriteDTO.Parent recipe = new RecipeWriteDTO.Parent(null, id, actor.getUserSn(), values);
+        if (recipeMapper.insertRecipeInfo(recipe) != 1 || recipe.getId() == null) {
+            throw new IllegalStateException("Recipe insert did not return its identity");
         }
-
-        String recipeId = KeygenUtil.generateKey();
-        recipe.setRecipeId(recipeId);
-        recipe.setFileGrpId(mainFileGrpId);
-        recipe.setRgtrKey(userKey);
-
-        // 레시피 정보 등록
-        recipeMapper.insertRecipeInfo(recipe);
-        Long recipeSeq = recipe.getRecipeSeq();
-
-        // 레시피 재료, 단계 정보 등록
-        insertRecipeIngredient(recipe, recipeSeq);
-        insertRecipeSteps(recipe, stepImagesMap, userKey, recipeSeq);
-        insertRecipeHashtags(recipe.getHashtags(), recipeSeq, userKey);
-
-        return recipeId;
+        Long recipeSn = recipe.getId();
+        saveIngredients(recipeSn, request.getIngredients(), List.of());
+        saveSteps(recipeSn, request.getSteps(), stepImages, List.of(), actor);
+        saveTags(recipeSn, request.getHashtags(), List.of(), actor.getUserSn());
+        validateCompleted(recipeSn, values);
+        recipeMapper.snapshotRecipe(recipeSn, INSERTED);
+        return id;
     }
 
-    /**
-     * 레시피 정보 수정
-     * @param userKey       로그인 유저 키
-     * @param request       수정 요청 데이터
-     * @param mainImages    메인 사진
-     * @param stepImagesMap 단계별 사진 목록
-     * @return 레시피 ID
-     */
     @Transactional
-    public Long updateRecipeInfo(String userKey,
-                                 RecipeRequestDTO.Recipe request,
-                                 List<MultipartFile> mainImages,
-                                 Map<Integer, List<MultipartFile>> stepImagesMap) {
-        // 레시피 정보 상세 조회
-        RecipeResponseDTO.Detail recipe = recipeMapper.retrieveRecipeInfo(request.getRecipeId());
-        if (recipe == null) {
-            throw new CustomException(ErrorCode.RECIPE_NOT_FOUND);
+    public Long updateRecipeInfo(SessionUser actor, RecipeRequestDTO.Recipe request,
+                                 List<MultipartFile> mainImages, Map<Integer, List<MultipartFile>> stepImages) {
+        RecipeWriteDTO.Row current = ownedRecipe(request.getRecipeId(), actor);
+        validateRecipe(request);
+        Long recipeSn = current.id();
+        RecipeWriteDTO.Values values = recipeValues(current, actor, request, mainImages);
+        boolean ingredientsChanged = request.getIngredients() != null &&
+                saveIngredients(recipeSn, request.getIngredients(), recipeMapper.listIngredients(recipeSn));
+        boolean stepsChanged = request.getSteps() != null &&
+                saveSteps(recipeSn, request.getSteps(), stepImages, recipeMapper.listSteps(recipeSn), actor);
+        boolean tagsChanged = request.getHashtags() != null &&
+                saveTags(recipeSn, request.getHashtags(), recipeMapper.listTagLinks(recipeSn), actor.getUserSn());
+
+        validateCompleted(recipeSn, values);
+        if (ingredientsChanged || stepsChanged || tagsChanged || !values.equals(current.values())) {
+            recipeMapper.snapshotRecipe(recipeSn, UPDATED);
+            recipeMapper.updateRecipeInfo(new RecipeWriteDTO.Parent(recipeSn, request.getRecipeId(), actor.getUserSn(), values));
         }
-        Long recipeSeq = recipe.getRecipeSeq();
-        request.setRecipeSeq(recipeSeq);
-
-        request.setMdfrKey(userKey);
-
-        String mainFileGrpId = request.getFileGrpId();
-
-        if (mainFileGrpId != null) {
-            // 기존 파일이 있을 경우 수정
-            fileService.updateFiles(mainFileGrpId, mainImages, request.getDeleteFileIds(), userKey);
-        } else if (mainImages != null && !mainImages.isEmpty()) {
-            // 기존 파일이 없을 경우 신규 파일 저장
-            mainFileGrpId = fileService.saveFile(mainImages, null, userKey);
-        }
-        request.setFileGrpId(mainFileGrpId);
-
-        recipeMapper.updateRecipeInfo(request);             // 레시피 정보 수정
-        recipeMapper.deleteRecipeIngredientList(recipeSeq); // 레시피 재료 목록 삭제
-        recipeMapper.deleteRecipeStepList(recipeSeq);       // 레시피 단계 목록 삭제
-
-        // 레시피 재료, 단계, 해시태그 정보 등록
-        insertRecipeIngredient(request, recipeSeq);
-        insertRecipeSteps(request, stepImagesMap, userKey, recipeSeq);
-        insertRecipeHashtags(request.getHashtags(), recipeSeq, userKey);
-
-        return recipe.getRecipeSeq();
+        return recipeSn;
     }
 
-    /**
-     * 레시피 정보 삭제
-     * @param recipeId 레시피 ID
-     * @param userKey  로그인 유저 키
-     */
     @Transactional
-    public void deleteRecipeInfo(String recipeId, String userKey) {
-        // 레시피 정보 상세 조회
-        RecipeResponseDTO.Detail recipe = recipeMapper.retrieveRecipeInfo(recipeId);
-        if (recipe == null) {
-            throw new CustomException(ErrorCode.RECIPE_NOT_FOUND);
+    public void deleteRecipeInfo(String recipeId, SessionUser actor) {
+        RecipeWriteDTO.Row current = ownedRecipe(recipeId, actor);
+        Long recipeSn = current.id();
+        fileService.lockRecipeAttachment(current.group());
+        recipeMapper.snapshotRecipe(recipeSn, DELETED);
+        for (RecipeWriteDTO.Ingredient row : recipeMapper.listIngredients(recipeSn)) {
+            removeIngredient(row.id());
+        }
+        for (RecipeWriteDTO.Step row : recipeMapper.listSteps(recipeSn)) {
+            removeStep(row);
+        }
+        for (RecipeWriteDTO.TagLink link : recipeMapper.listTagLinks(recipeSn)) {
+            if ("N".equals(link.deleted())) removeTagLink(recipeSn, link.tagSn());
+        }
+        recipeMapper.deleteRecipeInfo(recipeSn, actor.getUserSn());
+    }
+
+    private RecipeWriteDTO.Row ownedRecipe(String recipeId, SessionUser actor) {
+        RecipeWriteDTO.Row row = recipeMapper.lockOwnedRecipe(recipeId, actor.getUserSn());
+        if (row == null) throw new CustomException(ErrorCode.RECIPE_NOT_FOUND);
+        return row;
+    }
+
+    private RecipeWriteDTO.Values recipeValues(RecipeWriteDTO.Row current, SessionUser actor,
+                                               RecipeRequestDTO.Recipe request, List<MultipartFile> images) {
+        Long group = fileService.reviseRecipeAttachment(current == null ? null : current.group(),
+                blankToNull(request.getFileGrpId()), request.isFileGroupSpecified(),
+                images, request.getDeleteFileIds(), actor);
+        String open = request.getOpenYn() == null ? (current == null ? "N" : current.open()) : request.getOpenYn();
+        Integer time = request.getCookingTime();
+        if (Integer.valueOf(0).equals(time)) time = null;
+        return new RecipeWriteDTO.Values(request.getRecipeTtl().strip(), blankToNull(request.getDishNm()),
+                request.getRecipeCn(), time, blankToNull(request.getRecipeDifficultCd()), blankToNull(request.getCategoryCd()),
+                request.getRecipeStatus(), open, group);
+    }
+
+    private void validateRecipe(RecipeRequestDTO.Recipe request) {
+        require(blankToNull(request.getRecipeTtl()) != null && fits(request.getRecipeTtl(), 100));
+        require(fits(request.getDishNm(), 100));
+        require("01".equals(request.getRecipeStatus()) || "02".equals(request.getRecipeStatus()));
+        require(request.getOpenYn() == null || "Y".equals(request.getOpenYn()) || "N".equals(request.getOpenYn()));
+        require(request.getCookingTime() == null || request.getCookingTime() >= 0);
+        validateCode("CATEGORY_CD", request.getCategoryCd());
+        validateCode("RECIPE_DIFFICULT_CD", request.getRecipeDifficultCd());
+    }
+
+    private void validateCode(String group, String code) {
+        if (blankToNull(code) != null) require(code.matches("[0-9]{2}") && recipeMapper.isActiveCode(group, code));
+    }
+
+    private void validateCompleted(Long recipeSn, RecipeWriteDTO.Values recipe) {
+        if (!"02".equals(recipe.status())) return;
+        require(recipe.dish() != null && recipe.category() != null && recipe.difficulty() != null
+                && recipe.time() != null && recipe.time() > 0 && recipe.group() != null);
+        List<RecipeWriteDTO.Step> steps = recipeMapper.listSteps(recipeSn);
+        require(!recipeMapper.listIngredients(recipeSn).isEmpty() && !steps.isEmpty()
+                && steps.stream().allMatch(step -> !step.content().isBlank() || step.group() != null));
+    }
+
+    private boolean saveIngredients(Long recipeSn, List<RecipeRequestDTO.Ingredient> input,
+                                    List<RecipeWriteDTO.Ingredient> current) {
+        if (input == null) return false;
+        boolean changed = false;
+        for (int i = 0; i < input.size(); i++) {
+            RecipeRequestDTO.Ingredient next = input.get(i);
+            require(next != null && blankToNull(next.getIngrdNm()) != null && fits(next.getIngrdNm(), 100)
+                    && fits(next.getIngrdAmt(), 50) && fits(next.getIngrdUnt(), 20));
+            RecipeWriteDTO.Ingredient previous = i < current.size() ? current.get(i) : null;
+            RecipeWriteDTO.Ingredient row = new RecipeWriteDTO.Ingredient(previous == null ? null : previous.id(),
+                    next.getIngrdNm().strip(), blankToNull(next.getIngrdAmt()), blankToNull(next.getIngrdUnt()), i + 1);
+            if (previous == null) {
+                var inserted = new RecipeWriteDTO.Child<>(null, recipeSn, row);
+                recipeMapper.insertRecipeIngredient(inserted);
+                recipeMapper.snapshotIngredient(inserted.getId(), INSERTED);
+            } else if (!row.equals(previous)) {
+                recipeMapper.snapshotIngredient(row.id(), UPDATED);
+                recipeMapper.updateRecipeIngredient(row);
+            } else {
+                continue;
+            }
+            changed = true;
+        }
+        for (int i = input.size(); i < current.size(); i++) {
+            removeIngredient(current.get(i).id());
+            changed = true;
+        }
+        return changed;
+    }
+
+    private void removeIngredient(Long id) {
+        recipeMapper.snapshotIngredient(id, DELETED);
+        recipeMapper.deleteRecipeIngredient(id);
+    }
+
+    private boolean saveSteps(Long recipeSn, List<RecipeRequestDTO.Step> input, Map<Integer, List<MultipartFile>> images,
+                               List<RecipeWriteDTO.Step> current, SessionUser actor) {
+        if (input == null) return false;
+        Map<Long, RecipeWriteDTO.Step> byId = new HashMap<>();
+        Map<Integer, RecipeWriteDTO.Step> byOrder = new HashMap<>();
+        for (RecipeWriteDTO.Step step : current) {
+            byId.put(step.id(), step);
+            byOrder.putIfAbsent(step.order(), step);
+        }
+        boolean usesStepIds = input.stream().anyMatch(step -> step != null && step.getStepSn() != null);
+        Set<Long> keptIds = new HashSet<>();
+        Set<Integer> orders = new HashSet<>();
+        boolean changed = false;
+        for (int i = 0; i < input.size(); i++) {
+            RecipeRequestDTO.Step next = input.get(i);
+            require(next != null && next.getStepNo() != null && next.getStepNo() > 0 && orders.add(next.getStepNo()));
+            RecipeWriteDTO.Step previous = null;
+            if (next.getStepSn() != null) {
+                previous = byId.get(next.getStepSn());
+                require(previous != null);
+            } else if (!usesStepIds) {
+                previous = byOrder.get(next.getStepNo());
+            }
+            Long id = previous == null ? null : previous.id();
+            require(id == null || keptIds.add(id));
+
+            Long group = fileService.reviseRecipeAttachment(previous == null ? null : previous.group(),
+                    blankToNull(next.getFileGrpId()), next.isFileGroupSpecified(), images.get(i), next.getDeleteFileIds(), actor);
+            String content = next.getStepCn() == null ? "" : next.getStepCn();
+
+            RecipeWriteDTO.Step row = new RecipeWriteDTO.Step(id, next.getStepNo(), content, group);
+            if (previous == null) {
+                var inserted = new RecipeWriteDTO.Child<>(null, recipeSn, row);
+                recipeMapper.insertRecipeStep(inserted);
+                recipeMapper.snapshotStep(inserted.getId(), INSERTED);
+            } else if (!row.equals(previous)) {
+                recipeMapper.snapshotStep(id, UPDATED);
+                recipeMapper.updateRecipeStep(row);
+            } else {
+                continue;
+            }
+            changed = true;
+        }
+        for (RecipeWriteDTO.Step previous : current) {
+            if (keptIds.contains(previous.id())) continue;
+            removeStep(previous);
+            changed = true;
+        }
+        return changed;
+    }
+
+    private void removeStep(RecipeWriteDTO.Step step) {
+        fileService.lockRecipeAttachment(step.group());
+        recipeMapper.snapshotStep(step.id(), DELETED);
+        recipeMapper.deleteRecipeStep(step.id());
+    }
+
+    private boolean saveTags(Long recipeSn, List<String> input, List<RecipeWriteDTO.TagLink> current, Long actor) {
+        if (input == null) return false;
+        Set<String> names = new LinkedHashSet<>();
+        for (String name : input) {
+            require(name != null);
+            String normalized = name.strip().replaceFirst("^#", "").strip();
+            require(!normalized.isBlank() && fits(normalized, 50));
+            names.add(normalized);
+        }
+        require(names.size() <= 10);
+
+        Map<String, Long> ids = new HashMap<>();
+        // 여러 레시피가 같은 새 태그를 만들 때 유니크 키 잠금 순서를 맞춘다.
+        for (String name : names.stream().sorted().toList()) {
+            Long tagSn = recipeMapper.findActiveHashtag(name);
+            if (tagSn == null) {
+                recipeMapper.insertHashtag(KeygenUtil.generateKey(), name, actor);
+                tagSn = recipeMapper.findActiveHashtag(name);
+                require(tagSn != null);
+            }
+            ids.put(name, tagSn);
         }
 
-        // 레시피 재료, 단계 정보 삭제
-        recipeMapper.deleteRecipeIngredientList(recipe.getRecipeSeq());
-        recipeMapper.deleteRecipeStepList(recipe.getRecipeSeq());
+        Map<Long, String> existing = new HashMap<>();
+        Set<Long> desired = new HashSet<>(ids.values());
+        boolean changed = false;
+        for (RecipeWriteDTO.TagLink link : current) {
+            existing.put(link.tagSn(), link.deleted());
+            if ("N".equals(link.deleted()) && !desired.contains(link.tagSn())) {
+                removeTagLink(recipeSn, link.tagSn());
+                changed = true;
+            }
+        }
+        for (String name : names) {
+            Long tagSn = ids.get(name);
+            String previous = existing.get(tagSn);
+            if (previous == null) {
+                recipeMapper.insertRecipeHashtag(recipeSn, tagSn);
+                recipeMapper.snapshotTagLink(recipeSn, tagSn, INSERTED);
+            } else if ("Y".equals(previous)) {
+                recipeMapper.snapshotTagLink(recipeSn, tagSn, UPDATED);
+                recipeMapper.updateRecipeHashtag(recipeSn, tagSn, "N");
+            } else {
+                continue;
+            }
+            changed = true;
+        }
+        return changed;
+    }
 
-        // 수정자 키 세팅
-        RecipeRequestDTO.Recipe deleteReq = new RecipeRequestDTO.Recipe();
-        deleteReq.setRecipeId(recipeId);
-        deleteReq.setMdfrKey(userKey);
+    private void removeTagLink(Long recipeSn, Long tagSn) {
+        recipeMapper.snapshotTagLink(recipeSn, tagSn, DELETED);
+        recipeMapper.updateRecipeHashtag(recipeSn, tagSn, "Y");
+    }
 
-        // 레시피 정보 삭제
-        recipeMapper.deleteRecipeInfo(deleteReq);
+    private String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value;
+    }
+
+    private boolean fits(String value, int length) {
+        return value == null || value.codePointCount(0, value.length()) <= length;
+    }
+
+    private void require(boolean valid) {
+        if (!valid) throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
+    }
+
+    public Map<Integer, List<MultipartFile>> extractStepImages(RecipeRequestDTO.Recipe recipe,
+                                                               MultipartHttpServletRequest request) {
+        Map<Integer, List<MultipartFile>> images = new HashMap<>();
+        int count = recipe.getSteps() == null ? 0 : recipe.getSteps().size();
+        for (int i = 0; i < count; i++) {
+            List<MultipartFile> files = request.getFiles("stepImages_" + i);
+            if (!files.isEmpty()) images.put(i, files);
+        }
+        require(request.getMultiFileMap().keySet().stream()
+                .filter(name -> name.startsWith("stepImages"))
+                .count() == images.size());
+        return images;
     }
 
     /*
@@ -251,110 +426,4 @@ public class RecipeService {
         return response != null && response.getLikeStatus() == 1;
     }
 
-    /*
-    ========================================================
-    헬퍼 메소드
-    ========================================================
-     */
-    /**
-     * 레시피 재료 정보 등록
-     * @param recipe   저장 요청 데이터
-     * @param recipeSeq 레시피 시퀀스
-     */
-    private void insertRecipeIngredient(RecipeRequestDTO.Recipe recipe, Long recipeSeq) {
-        if (recipe.getIngredients() != null) {
-            for (RecipeRequestDTO.Ingredient ingredient : recipe.getIngredients()) {
-                ingredient.setRecipeSeq(recipeSeq);
-                recipeMapper.insertRecipeIngredient(ingredient);
-            }
-        }
-    }
-
-    /**
-     * 레시피 단계 정보 등록
-     * @param recipe       저장 요청 데이터
-     * @param stepImagesMap 단계별 사진 목록
-     * @param userKey       등록자 키
-     * @param recipeSeq     레시피 시퀀스
-     */
-    private void insertRecipeSteps(RecipeRequestDTO.Recipe recipe, Map<Integer, List<MultipartFile>> stepImagesMap, String userKey, Long recipeSeq) {
-        if (recipe.getSteps() != null) {
-            List<RecipeRequestDTO.Step> steps = recipe.getSteps();
-
-            for (int i = 0; i < steps.size(); i++) {
-                RecipeRequestDTO.Step step = steps.get(i);
-
-                // 단계별 사진 저장
-                String stepFileGrpId = step.getFileGrpId();
-                List<MultipartFile> stepImages = stepImagesMap.get(i);
-
-                if (stepFileGrpId != null) {
-                    // 기존 파일이 있을 경우 수정
-                    fileService.updateFiles(stepFileGrpId, stepImages, step.getDeleteFileIds(), userKey);
-                } else if (stepImages != null && !stepImages.isEmpty()) {
-                    // 기존 파일이 없을 경우 신규 파일 저장
-                    stepFileGrpId = fileService.saveFile(stepImages, null, userKey);
-                }
-                step.setFileGrpId(stepFileGrpId);
-                step.setRecipeSeq(recipeSeq);
-
-                // 레시피 단계 정보 등록
-                recipeMapper.insertRecipeStep(step);
-            }
-        }
-    }
-
-    /**
-     * 레시피 해시태그 정보 등록
-     * @param hashtags  해시태그 목록
-     * @param recipeSeq 레시피 시퀀스
-     * @param userKey   수정자/등록자 키
-     */
-    private void insertRecipeHashtags(List<String> hashtags, Long recipeSeq, String userKey) {
-        recipeMapper.deleteRecipeHashtags(recipeSeq); // 기존 매핑 삭제
-        if (hashtags == null || hashtags.isEmpty()) {
-            return;
-        }
-
-        for (String tag : hashtags) {
-            // 해시태그가 기존에 존재하면 무시, 없으면 생성
-            RecipeRequestDTO.HashtagDTO hashTagInfo = new RecipeRequestDTO.HashtagDTO();
-            hashTagInfo.setHstgId(KeygenUtil.generateKey());
-            hashTagInfo.setTagNm(tag);
-            hashTagInfo.setRgtrKey(userKey);
-            recipeMapper.insertHashtag(hashTagInfo);
-
-            // 해시태그명으로 시퀀스 조회
-            Long hstgSeq = recipeMapper.selectHashtagSeqByName(tag);
-            if (hstgSeq != null) {
-                // 레시피 해시태그 매핑 등록
-                hashTagInfo.setRecipeSeq(recipeSeq);
-                hashTagInfo.setHstgSeq(hstgSeq);
-                recipeMapper.insertRecipeHashtag(hashTagInfo);
-            }
-        }
-    }
-
-    /**
-     * 단계별 사진 추출
-     * @param recipe          저장 요청 데이터
-     * @param multipartRequest 단계별 사진을 추출하기 위한 요청 객체
-     * @return 단계별 사진 목록
-     */
-    public Map<Integer, List<MultipartFile>> extractStepImages(RecipeRequestDTO.Recipe recipe,
-                                                               MultipartHttpServletRequest multipartRequest) {
-        Map<Integer, List<MultipartFile>> stepImagesMap = new HashMap<>();
-
-        if (recipe.getSteps() != null) {
-            for (int i = 0; i < recipe.getSteps().size(); i++) {
-                String key = "stepImages_" + i;
-                List<MultipartFile> files = multipartRequest.getFiles(key);
-                if (!files.isEmpty()) {
-                    stepImagesMap.put(i, files);
-                }
-            }
-        }
-
-        return stepImagesMap;
-    }
 }

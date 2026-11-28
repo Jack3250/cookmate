@@ -4,6 +4,7 @@ import com.cookmate.cookmate_web.domain.file.service.FileService;
 import com.cookmate.cookmate_web.domain.global.annotation.LoginUser;
 import com.cookmate.cookmate_web.domain.global.error.CustomException;
 import com.cookmate.cookmate_web.domain.global.error.ErrorCode;
+import com.cookmate.cookmate_web.domain.global.error.ErrorResponse;
 import com.cookmate.cookmate_web.domain.recipe.dto.RecipeRequestDTO;
 import com.cookmate.cookmate_web.domain.recipe.dto.RecipeResponseDTO;
 import com.cookmate.cookmate_web.domain.recipe.service.RecipeService;
@@ -12,10 +13,12 @@ import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.multipart.MultipartHttpServletRequest;
 
 import java.util.ArrayList;
@@ -66,7 +69,7 @@ public class RecipeController {
 
     /**
      * 레시피 정보 등록
-     * @param userKey 세션 사용자 키
+     * @param actor 인증 세션 회원
      * @param request 등록 요청 데이터
      * @param mainImage 메인 사진
      * @param multipartRequest 단계별 사진을 추출하기 위한 요청 객체
@@ -74,7 +77,7 @@ public class RecipeController {
      */
     @PostMapping(value = "/insert", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<String> insertRecipeInfo(
-            @LoginUser String userKey,
+            @AuthenticationPrincipal SessionUser actor,
             @RequestPart(value = "data") RecipeRequestDTO.Recipe request,
             @RequestPart(value = "mainImage", required = false) List<MultipartFile> mainImage,
             MultipartHttpServletRequest multipartRequest
@@ -83,7 +86,7 @@ public class RecipeController {
         // 단계별 사진 추출
         Map<Integer, List<MultipartFile>> stepImagesMap = recipeService.extractStepImages(request, multipartRequest);
 
-        return ResponseEntity.ok(recipeService.insertRecipeInfo(userKey, request, mainImage, stepImagesMap));
+        return ResponseEntity.ok(recipeService.insertRecipeInfo(actor, request, mainImage, stepImagesMap));
     }
 
     /**
@@ -101,15 +104,15 @@ public class RecipeController {
 
     /**
      * 레시피 정보 수정
-     * @param userKey 세션 사용자 키
+     * @param actor 인증 세션 회원
      * @param request 수정 요청 데이터
      * @param mainImage 메인 사진
      * @param multipartRequest 단계별 사진을 추출하기 위한 요청 객체
-     * @return 레시피 ID
+     * @return 레시피 일련번호
      */
     @PutMapping(value = "/update", consumes = {MediaType.MULTIPART_FORM_DATA_VALUE})
     public ResponseEntity<Long> updateRecipeInfo(
-            @LoginUser String userKey,
+            @AuthenticationPrincipal SessionUser actor,
             @RequestPart(value = "data") RecipeRequestDTO.Recipe request,
             @RequestPart(value = "mainImage", required = false) List<MultipartFile> mainImage,
             MultipartHttpServletRequest multipartRequest
@@ -118,7 +121,12 @@ public class RecipeController {
         // 단계별 사진 추출
         Map<Integer, List<MultipartFile>> stepImagesMap = recipeService.extractStepImages(request, multipartRequest);
 
-        return ResponseEntity.ok(recipeService.updateRecipeInfo(userKey, request, mainImage, stepImagesMap));
+        return ResponseEntity.ok(recipeService.updateRecipeInfo(actor, request, mainImage, stepImagesMap));
+    }
+
+    @ExceptionHandler({HttpMessageNotReadableException.class, MissingServletRequestPartException.class})
+    public ResponseEntity<ErrorResponse> invalidRecipePayload() {
+        return ResponseEntity.badRequest().body(ErrorResponse.of("레시피 입력값이 올바르지 않습니다.", 400));
     }
 
     private void validateAttachments(MultipartHttpServletRequest request) {
@@ -132,19 +140,19 @@ public class RecipeController {
     /**
      * 레시피 정보 삭제
      * @param recipeId 레시피 ID
-     * @param userKey 세션 사용자 키
+     * @param actor 인증 세션 회원
      * @return 삭제 성공 여부
      */
     @DeleteMapping("/delete/{recipeId}")
-    public ResponseEntity<Void> deleteRecipeInfo(@PathVariable String recipeId, @LoginUser String userKey) {
-        recipeService.deleteRecipeInfo(recipeId, userKey);
+    public ResponseEntity<Void> deleteRecipeInfo(@PathVariable String recipeId, @AuthenticationPrincipal SessionUser actor) {
+        recipeService.deleteRecipeInfo(recipeId, actor);
         return ResponseEntity.ok().build();
     }
 
     /**
      * 레시피 좋아요 토글
      * @param recipeId 레시피 ID
-     * @param userKey 세션 사용자 키
+     * @param actor 인증 세션 회원
      * @return 현재 좋아요 상태 (true: 좋아요, false: 취소)
      */
     @PostMapping("/{recipeId}/like")

@@ -2,6 +2,7 @@
 package com.cookmate.cookmate_web;
 
 import com.cookmate.cookmate_web.domain.file.service.FileService;
+import com.cookmate.cookmate_web.domain.recipe.mapper.RecipeMapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterAll;
@@ -18,6 +19,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.CookieManager;
@@ -32,6 +34,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -77,6 +80,8 @@ class RecipeReadContractTest {
     private PasswordEncoder passwords;
     @MockitoSpyBean
     private FileService fileService;
+    @MockitoSpyBean
+    private RecipeMapper recipeMapper;
 
     @AfterAll
     static void cleanFixtureStorage() throws IOException {
@@ -306,6 +311,296 @@ class RecipeReadContractTest {
         assertThat(anonymous.get(view(publicStep)).statusCode()).isEqualTo(404);
     }
 
+    @Test
+    void draftCanBePublishedReorderedAndDeletedWithPreciseHistory() throws Exception {
+        Account author = account("01");
+        Browser owner = login(author);
+        Browser anonymous = new Browser();
+        Browser otherAdmin = login(account("02"));
+        String title = "lifecycle-" + shortId();
+        assertThat(anonymous.write("POST", "/recipe/insert", Map.of("recipeTtl", title, "recipeStatus", "01"), Map.of())
+                .statusCode()).isEqualTo(401);
+        String id = inserted(owner.write("POST", "/recipe/insert",
+                Map.of("recipeTtl", title, "recipeStatus", "01", "recipeSeq", 55, "rgtrKey", "ignored"), Map.of()));
+        Recipe recipe = stored(id);
+        assertThat(jdbc.queryForMap("SELECT rgtr_sn,open_yn,recipe_status_cd FROM rc_recipe WHERE recipe_sn=?", recipe.sn()))
+                .containsEntry("rgtr_sn", author.sn()).containsEntry("open_yn", "N").containsEntry("recipe_status_cd", "01");
+        var registered = jdbc.queryForObject("SELECT reg_dt FROM rc_recipe WHERE recipe_sn=?", LocalDateTime.class, recipe.sn());
+        assertThat(values(ok(owner.get("/recipe/selectTempRecipeList")), "recipeId")).contains(id);
+        assertThat(owner.get(detail(recipe)).statusCode()).isEqualTo(200);
+        assertThat(anonymous.get(detail(recipe)).statusCode()).isEqualTo(404);
+
+        var payload = completed(title, id);
+        payload.put("openYn", "Y");
+        payload.put("hashtags", List.of("#test-" + id, "test-" + id, "reuse-" + id));
+        payload.put("steps", List.of(Map.of("stepNo", 1, "stepCn", "First"), Map.of("stepNo", 2, "stepCn", "Second")));
+        byte[] png = png();
+        var images = Map.of("mainImage", png, "stepImages_1", png);
+        assertThat(otherAdmin.write("PUT", "/recipe/update", payload, images).statusCode()).isEqualTo(404);
+        assertThat(otherAdmin.delete("/recipe/delete/" + id).statusCode()).isEqualTo(404);
+        assertThat(ok(owner.write("PUT", "/recipe/update", payload, images)).longValue()).isEqualTo(recipe.sn());
+
+        JsonNode published = ok(anonymous.get(detail(recipe)));
+        assertThat(published.path("ingredients").get(0).path("ingrdAmt").asText()).isEqualTo("1 1/2");
+        assertThat(published.path("ingredients").get(1).path("ingrdAmt").asText()).isEqualTo("2.5");
+        assertThat(values(published.path("steps"), "stepCn")).containsExactly("First", "Second");
+        assertThat(published.path("steps").get(0).path("fileGrpId").isNull()).isTrue();
+        assertThat(anonymous.get(published.path("steps").get(1).path("stepImageUrls").get(0).asText()).statusCode()).isEqualTo(200);
+        assertThat(published.path("hashtags").size()).isEqualTo(2);
+        assertThat(history(recipe)).isEqualTo(2);
+        assertThat(changes(recipe)).containsExactly("01", "02");
+        assertThat(jdbc.queryForList("SELECT recipe_status_cd FROM rc_recipe_hst WHERE recipe_sn=? ORDER BY recipe_hst_sn",
+                String.class, recipe.sn())).containsExactly("01", "01");
+
+        var first = published.path("steps").get(0);
+        var second = published.path("steps").get(1);
+        payload.remove("openYn");
+        payload.put("steps", List.of(Map.of("stepNo", 2, "stepSn", first.path("stepSn").asLong(), "stepCn", "First"),
+                Map.of("stepNo", 1, "stepSn", second.path("stepSn").asLong(), "stepCn", "Second")));
+        payload.put("hashtags", List.of("reuse-" + id));
+        assertThat(ok(owner.write("PUT", "/recipe/update", payload, Map.of())).longValue()).isEqualTo(recipe.sn());
+        assertThat(changes(recipe)).containsExactly("01", "02", "02");
+        assertThat(jdbc.queryForList("SELECT step_cn FROM rc_recipe_step WHERE recipe_sn=? ORDER BY step_seq",
+                String.class, recipe.sn())).containsExactly("Second", "First");
+        assertThat(jdbc.queryForObject("SELECT open_yn FROM rc_recipe WHERE recipe_sn=?", String.class, recipe.sn())).isEqualTo("Y");
+        assertThat(views(recipe)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT reg_dt FROM rc_recipe WHERE recipe_sn=?", LocalDateTime.class, recipe.sn()))
+                .isEqualTo(registered);
+
+        assertThat(owner.write("PUT", "/recipe/update", payload, Map.of()).statusCode()).isEqualTo(200);
+        assertThat(history(recipe)).isEqualTo(3);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM rc_ingredient_hst WHERE recipe_sn=?",
+                Integer.class, recipe.sn())).isEqualTo(2);
+        payload.put("hashtags", List.of("test-" + id, "reuse-" + id));
+        assertThat(owner.write("PUT", "/recipe/update", payload, Map.of()).statusCode()).isEqualTo(200);
+        assertThat(jdbc.queryForList("""
+                SELECT chg_se_cd || h.del_yn FROM rc_recipe_hashtag_hst h
+                JOIN rc_hashtag t ON t.hstg_sn=h.hstg_sn WHERE h.recipe_sn=? AND t.hstg_nm=?
+                ORDER BY recipe_hstg_hst_sn
+                """, String.class, recipe.sn(), "test-" + id)).containsExactly("01N", "03N", "02Y");
+
+        var deleted = owner.delete("/recipe/delete/" + id);
+        assertThat(deleted.statusCode()).isEqualTo(200);
+        assertThat(deleted.body()).isEmpty();
+        assertThat(owner.delete("/recipe/delete/" + id).statusCode()).isEqualTo(404);
+        assertThat(owner.get(detail(recipe)).statusCode()).isEqualTo(404);
+        assertThat(anonymous.get(published.path("mainImageUrls").get(0).asText()).statusCode()).isEqualTo(404);
+        assertThat(changes(recipe)).containsExactly("01", "02", "02", "02", "03");
+        assertThat(jdbc.queryForList("SELECT del_yn FROM rc_recipe_hashtag WHERE recipe_sn=?", String.class, recipe.sn()))
+                .containsOnly("Y");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM rc_hashtag WHERE hstg_nm IN (?,?) AND del_yn='N'",
+                Integer.class, "test-" + id, "reuse-" + id)).isEqualTo(2);
+        assertThat(jdbc.queryForList("SELECT chg_se_cd FROM rc_ingredient_hst WHERE recipe_sn=? ORDER BY ingrd_hst_sn",
+                String.class, recipe.sn())).containsExactly("01", "01", "03", "03");
+    }
+
+    @Test
+    void childUpdatesSnapshotOnlyChangedRowsAndKeepStableIdentities() throws Exception {
+        Browser owner = login(account("01"));
+        var input = completed("children-" + shortId(), null);
+        input.put("steps", List.of(Map.of("stepNo", 1, "stepCn", "Retain"), Map.of("stepNo", 2, "stepCn", "Remove")));
+        Recipe recipe = stored(inserted(owner.write("POST", "/recipe/insert", input, Map.of("mainImage", png()))));
+        JsonNode before = ok(owner.get(detail(recipe)));
+        long retainedStep = before.path("steps").get(0).path("stepSn").asLong();
+        long removedStep = before.path("steps").get(1).path("stepSn").asLong();
+        var ingredients = jdbc.queryForList("SELECT ingrd_sn FROM rc_ingredient WHERE recipe_sn=? ORDER BY ingrd_sort_seq",
+                Long.class, recipe.sn());
+
+        input.put("recipeId", recipe.id());
+        input.put("ingredients", List.of(Map.of("ingrdNm", "Rice", "ingrdAmt", "to taste"),
+                Map.of("ingrdNm", "Salt", "ingrdAmt", "1/2"), Map.of("ingrdNm", "Water")));
+        input.put("steps", List.of(Map.of("stepNo", 2, "stepSn", retainedStep, "stepCn", "Moved and edited"),
+                Map.of("stepNo", 1, "stepCn", "New step")));
+        assertThat(owner.write("PUT", "/recipe/update", input, Map.of("stepImages_1", png())).statusCode()).isEqualTo(200);
+        JsonNode after = ok(owner.get(detail(recipe)));
+        assertThat(values(after.path("steps"), "stepCn")).containsExactly("New step", "Moved and edited");
+        assertThat(after.path("steps").get(1).path("stepSn").asLong()).isEqualTo(retainedStep);
+        assertThat(after.path("steps").get(0).path("stepImageUrls").size()).isEqualTo(1);
+        assertThat(values(after.path("ingredients"), "ingrdNm")).containsExactly("Rice", "Salt", "Water");
+        assertThat(after.path("ingredients").get(0).path("ingrdAmt").asText()).isEqualTo("to taste");
+        assertThat(jdbc.queryForObject("SELECT del_yn FROM rc_recipe_step WHERE step_sn=?", String.class, removedStep))
+                .isEqualTo("Y");
+        assertThat(jdbc.queryForList("SELECT chg_se_cd || ':' || step_cn FROM rc_recipe_step_hst WHERE step_sn=? ORDER BY recipe_step_hst_sn",
+                String.class, retainedStep)).containsExactly("01:Retain", "02:Retain");
+
+        input.put("ingredients", List.of(Map.of("ingrdNm", "Rice", "ingrdAmt", "to taste")));
+        input.put("steps", List.of(Map.of("stepNo", 1, "stepSn", retainedStep, "stepCn", "Moved and edited")));
+        assertThat(owner.write("PUT", "/recipe/update", input, Map.of()).statusCode()).isEqualTo(200);
+        assertThat(jdbc.queryForList("SELECT del_yn FROM rc_ingredient WHERE recipe_sn=? ORDER BY ingrd_sort_seq",
+                String.class, recipe.sn())).containsExactly("N", "Y", "Y");
+        assertThat(jdbc.queryForList("SELECT chg_se_cd || ':' || ingrd_amt FROM rc_ingredient_hst WHERE ingrd_sn=? ORDER BY ingrd_hst_sn",
+                String.class, ingredients.get(1))).containsExactly("01:2.5", "02:2.5", "03:1/2");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM rc_ingredient_hst WHERE ingrd_sn=? AND chg_se_cd='02'",
+                Integer.class, ingredients.get(0))).isEqualTo(1);
+    }
+
+    @Test
+    void attachmentRevisionsKeepHistoricalMembershipAndRollbackCopiedBytes() throws Exception {
+        Account author = account("01");
+        Browser owner = login(author);
+        Browser anonymous = new Browser();
+        String title = "attachment-" + shortId();
+        var original = completed(title, null);
+        original.put("openYn", "Y");
+        String id = inserted(owner.write("POST", "/recipe/insert", original, Map.of("mainImage", png())));
+        Recipe recipe = stored(id);
+        JsonNode before = ok(anonymous.get(detail(recipe)));
+        String firstGroup = before.path("fileGrpId").asText();
+        String firstUrl = before.path("mainImageUrls").get(0).asText();
+        String firstId = firstUrl.substring(firstUrl.lastIndexOf('/') + 1);
+        var replacement = completed(title, id);
+        replacement.put("fileGrpId", firstGroup);
+        replacement.put("openYn", "N");
+
+        var strangerFile = image(account("01"));
+        replacement.put("fileGrpId", strangerFile.groupId());
+        assertThat(owner.write("PUT", "/recipe/update", replacement, Map.of()).statusCode()).isEqualTo(403);
+        replacement.put("fileGrpId", firstGroup);
+        replacement.put("deleteFileIds", List.of(strangerFile.fileId()));
+        assertThat(owner.write("PUT", "/recipe/update", replacement, Map.of()).statusCode()).isEqualTo(403);
+        replacement.remove("deleteFileIds");
+        assertThat(owner.delete("/files/delete/" + firstId).statusCode()).isEqualTo(403);
+
+        long diskBefore = diskCount();
+        doThrow(new IllegalStateException("fixture recipe history failure"))
+                .when(recipeMapper).snapshotRecipe(recipe.sn(), "02");
+        assertThat(owner.write("PUT", "/recipe/update", replacement, Map.of("mainImage", png())).statusCode()).isEqualTo(500);
+        assertThat(diskCount()).isEqualTo(diskBefore);
+        assertThat(history(recipe)).isEqualTo(1);
+        assertThat(currentFiles(recipe)).containsExactly(firstId);
+        assertThat(anonymous.get(firstUrl).statusCode()).isEqualTo(200);
+        org.mockito.Mockito.reset(recipeMapper);
+
+        assertThat(owner.write("PUT", "/recipe/update", replacement, Map.of("mainImage", png())).statusCode()).isEqualTo(200);
+        JsonNode after = ok(owner.get(detail(recipe)));
+        assertThat(after.path("fileGrpId").asText()).isNotEqualTo(firstGroup);
+        assertThat(after.path("mainImageUrls").size()).isEqualTo(2);
+        assertThat(anonymous.get(firstUrl).statusCode()).isEqualTo(404);
+        assertThat(owner.get(firstUrl).statusCode()).isEqualTo(404);
+        assertThat(anonymous.get(after.path("mainImageUrls").get(0).asText()).statusCode()).isEqualTo(404);
+        assertThat(owner.get(after.path("mainImageUrls").get(0).asText()).statusCode()).isEqualTo(200);
+        assertThat(currentFiles(recipe)).doesNotContain(firstId);
+        replacement.put("fileGrpId", after.path("fileGrpId").asText());
+        replacement.put("deleteFileIds", List.of(currentFiles(recipe).get(0)));
+        assertThat(owner.write("PUT", "/recipe/update", replacement, Map.of()).statusCode()).isEqualTo(200);
+        assertThat(currentFiles(recipe)).hasSize(1);
+        assertThat(jdbc.queryForList("""
+                SELECT count(d.file_sn) FROM rc_recipe_hst h
+                JOIN cm_file_detail d ON h.file_grp_sn=d.file_grp_sn AND d.del_yn='N'
+                WHERE h.recipe_sn=? GROUP BY h.recipe_hst_sn ORDER BY h.recipe_hst_sn
+                """, Long.class, recipe.sn())).containsExactly(1L, 1L, 2L);
+        assertThat(diskCount()).isEqualTo(diskBefore + 3);
+        var historicalFiles = jdbc.queryForList("""
+                SELECT DISTINCT g.file_path || '/' || d.file_save_nm FROM rc_recipe_hst h
+                JOIN cm_file_group g ON h.file_grp_sn=g.file_grp_sn
+                JOIN cm_file_detail d ON g.file_grp_sn=d.file_grp_sn AND d.del_yn='N'
+                WHERE h.recipe_sn=?
+                """, String.class, recipe.sn());
+        assertThat(historicalFiles).hasSize(3);
+        for (String path : historicalFiles) {
+            assertThat(Files.readAllBytes(STORAGE.resolve(path))).isEqualTo(png());
+        }
+    }
+
+    @Test
+    void concurrentWritersSnapshotTheStateTheyActuallyReplacedAndShareOneTag() throws Exception {
+        Account author = account("01");
+        Browser first = login(author);
+        Browser second = login(author);
+        Recipe recipe = stored(inserted(first.write("POST", "/recipe/insert",
+                Map.of("recipeTtl", "start", "recipeStatus", "01"), Map.of())));
+        String sharedTag = "race-" + shortId();
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            List<Callable<Integer>> updates = List.of(
+                    () -> first.write("PUT", "/recipe/update",
+                            Map.of("recipeId", recipe.id(), "recipeTtl", "one", "recipeStatus", "01"), Map.of()).statusCode(),
+                    () -> second.write("PUT", "/recipe/update",
+                            Map.of("recipeId", recipe.id(), "recipeTtl", "two", "recipeStatus", "01"), Map.of()).statusCode());
+            for (var future : pool.invokeAll(updates)) assertThat(future.get()).isEqualTo(200);
+            var oldTitles = jdbc.queryForList("SELECT recipe_ttl FROM rc_recipe_hst WHERE recipe_sn=? ORDER BY recipe_hst_sn",
+                    String.class, recipe.sn());
+            String latest = jdbc.queryForObject("SELECT recipe_ttl FROM rc_recipe WHERE recipe_sn=?", String.class, recipe.sn());
+            assertThat(oldTitles.subList(0, 2)).containsExactly("start", "start");
+            assertThat(List.of(oldTitles.get(2), latest)).containsExactlyInAnyOrder("one", "two");
+
+            Callable<String> insert = () -> inserted(first.write("POST", "/recipe/insert",
+                    Map.of("recipeTtl", "tag race", "recipeStatus", "01", "hashtags", List.of(sharedTag)), Map.of()));
+            for (var future : pool.invokeAll(List.of(insert, insert))) assertThat(future.get()).isNotBlank();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM rc_hashtag WHERE hstg_nm=?",
+                    Integer.class, sharedTag)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("""
+                    SELECT count(*) FROM rc_recipe_hashtag r JOIN rc_hashtag t USING (hstg_sn)
+                    WHERE t.hstg_nm=? AND r.del_yn='N'
+                    """, Integer.class, sharedTag)).isEqualTo(2);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void invalidWriteRollsBackEarlierChildrenAndAppliesUploadLimitsAcrossParts() throws Exception {
+        Account author = account("01");
+        Browser owner = login(author);
+        var bad = completed("bad-" + shortId(), null);
+        bad.put("categoryCd", "99");
+        assertThat(owner.write("POST", "/recipe/insert", bad, Map.of("mainImage", png())).statusCode()).isEqualTo(400);
+        bad.put("categoryCd", "01");
+        assertThat(owner.write("POST", "/recipe/insert", bad, Map.of("stepImages_9", png())).statusCode()).isEqualTo(400);
+        var tooLarge = new byte[2 * 1024 * 1024 + 1];
+        assertThat(owner.write("POST", "/recipe/insert", bad, Map.of("stepImages_0", tooLarge)).statusCode()).isEqualTo(413);
+        bad.put("ingredients", List.of(Map.of("ingrdNm", "Written first"), Map.of("ingrdNm", " ")));
+        long before = diskCount();
+        assertThat(owner.write("POST", "/recipe/insert", bad, Map.of("mainImage", png())).statusCode()).isEqualTo(400);
+        assertThat(diskCount()).isEqualTo(before);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM rc_recipe WHERE recipe_ttl=?",
+                Integer.class, bad.get("recipeTtl"))).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM rc_ingredient WHERE ingrd_nm='Written first'", Integer.class)).isZero();
+    }
+
+    private Map<String, Object> completed(String title, String id) {
+        Map<String, Object> payload = new HashMap<>(Map.of(
+                "recipeTtl", title, "recipeStatus", "02", "dishNm", "Dish", "categoryCd", "01",
+                "recipeDifficultCd", "02", "cookingTime", 10, "recipeCn", "Intro",
+                "ingredients", List.of(Map.of("ingrdNm", "Rice", "ingrdAmt", "1 1/2"), Map.of("ingrdNm", "Stock", "ingrdAmt", 2.5)),
+                "steps", List.of(Map.of("stepNo", 1, "stepCn", "Mix"))));
+        if (id != null) payload.put("recipeId", id);
+        return payload;
+    }
+
+    private String inserted(HttpResponse<String> response) {
+        assertThat(response.statusCode()).isEqualTo(200);
+        return response.body();
+    }
+
+    private Recipe stored(String id) {
+        return new Recipe(jdbc.queryForObject("SELECT recipe_sn FROM rc_recipe WHERE recipe_id=?", Long.class, id), id);
+    }
+
+    private List<String> changes(Recipe recipe) {
+        return jdbc.queryForList("SELECT chg_se_cd FROM rc_recipe_hst WHERE recipe_sn=? ORDER BY recipe_hst_sn",
+                String.class, recipe.sn());
+    }
+
+    private List<String> currentFiles(Recipe recipe) {
+        return jdbc.queryForList("""
+                SELECT d.file_id FROM rc_recipe r JOIN cm_file_detail d USING (file_grp_sn)
+                WHERE r.recipe_sn=? AND d.del_yn='N' ORDER BY d.file_sort_seq
+                """, String.class, recipe.sn());
+    }
+
+    private long diskCount() throws IOException {
+        try (var paths = Files.walk(STORAGE)) {
+            return paths.filter(Files::isRegularFile).count();
+        }
+    }
+
+    private byte[] png() throws IOException {
+        var output = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB), "png", output);
+        return output.toByteArray();
+    }
+
     private Recipe recipe(Account owner, String title, String status, String open, String del, Long group,
                           LocalDateTime registered, String category, String difficulty, int viewCount) {
         String id = "r4" + shortId();
@@ -433,6 +728,32 @@ class RecipeReadContractTest {
 
         HttpResponse<String> get(String path) throws IOException, InterruptedException {
             return send(HttpRequest.newBuilder(uri(path)).GET());
+        }
+
+        HttpResponse<String> write(String method, String route, Map<String, Object> payload,
+                                   Map<String, byte[]> images) throws Exception {
+            JsonNode csrf = ok(get("/users/csrf"));
+            String boundary = "fixture-" + UUID.randomUUID();
+            var parts = new ArrayList<HttpRequest.BodyPublisher>();
+            parts.add(HttpRequest.BodyPublishers.ofString("--" + boundary
+                    + "\r\nContent-Disposition: form-data; name=\"data\"; filename=\"data.json\""
+                    + "\r\nContent-Type: application/json\r\n\r\n" + json.writeValueAsString(payload) + "\r\n"));
+            for (var part : images.entrySet()) {
+                parts.add(HttpRequest.BodyPublishers.ofString("--" + boundary + "\r\nContent-Disposition: form-data; name=\""
+                        + part.getKey() + "\"; filename=\"fixture.png\"\r\nContent-Type: image/png\r\n\r\n"));
+                parts.add(HttpRequest.BodyPublishers.ofByteArray(part.getValue()));
+                parts.add(HttpRequest.BodyPublishers.ofString("\r\n"));
+            }
+            parts.add(HttpRequest.BodyPublishers.ofString("--" + boundary + "--\r\n"));
+            return send(HttpRequest.newBuilder(uri(route)).header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                    .header(csrf.path("headerName").asText(), csrf.path("token").asText())
+                    .method(method, HttpRequest.BodyPublishers.concat(parts.toArray(HttpRequest.BodyPublisher[]::new))));
+        }
+
+        HttpResponse<String> delete(String route) throws Exception {
+            JsonNode csrf = ok(get("/users/csrf"));
+            return send(HttpRequest.newBuilder(uri(route))
+                    .header(csrf.path("headerName").asText(), csrf.path("token").asText()).DELETE());
         }
 
         HttpResponse<String> send(HttpRequest.Builder request) throws IOException, InterruptedException {

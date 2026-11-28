@@ -23,6 +23,7 @@ import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 
@@ -90,16 +91,13 @@ public class FileService {
 
         FileDTO.FileGroupInfo group;
         if (fileGrpId == null) {
-            group = new FileDTO.FileGroupInfo();
-            group.setFileGrpId(KeygenUtil.generateKey());
-            group.setFilePath(LocalDate.now().format(FOLDER_FORMAT));
-            group.setRgtrSn(actor.getUserSn());
-            fileMapper.insertFileGroup(group);
+            group = createGroup(actor.getUserSn());
         } else {
             group = lockGroup(fileGrpId);
             requireGroupUploader(group, actor);
         }
 
+        requireMutableGroup(group.getFileGrpSn());
         appendFiles(group, files, actor.getUserSn());
         return group.getFileGrpId();
     }
@@ -159,6 +157,7 @@ public class FileService {
         requireActor(actor);
         FileDTO.FileDetailInfo detail = activeFile(fileId);
         lockGroup(detail.getFileGrpId());
+        requireMutableGroup(detail.getFileGrpSn());
         deleteInGroup(fileId, detail.getFileGrpSn(), actor);
     }
 
@@ -171,6 +170,7 @@ public class FileService {
     public void deleteFileGroup(String fileGrpId, SessionUser actor) {
         requireActor(actor);
         FileDTO.FileGroupInfo group = lockGroup(fileGrpId);
+        requireMutableGroup(group.getFileGrpSn());
         requireDeleteAccess(group.getRgtrSn(), group.getFileGrpSn(), actor);
         fileMapper.deleteAllFileDetail(group.getFileGrpSn());
         fileMapper.deleteFileGroup(group.getFileGrpSn());
@@ -190,6 +190,7 @@ public class FileService {
 
         SessionUser actor = currentActor(userKey);
         FileDTO.FileGroupInfo group = lockGroup(fileGrpId);
+        requireMutableGroup(group.getFileGrpSn());
         if (adding) {
             requireGroupUploader(group, actor);
             validateUploadLimits(newFiles);
@@ -219,19 +220,96 @@ public class FileService {
         return fileMapper.selectFileIds(group.getFileGrpSn()).stream().map(id -> "/files/view/" + id).toList();
     }
 
+    /**
+     * 첨부 구성이 바뀌면 현재 그룹은 보존하고 독립된 그룹으로 교체한다.
+     * 새 그룹의 등록과 파일 복제는 호출한 레시피 트랜잭션에 참여한다.
+     */
+    @Transactional
+    public Long reviseRecipeAttachment(Long currentSn, String requestedId, boolean specified,
+                                        List<MultipartFile> uploads, List<String> deleteIds, SessionUser actor) {
+        requireActor(actor);
+        List<MultipartFile> files = uploads == null ? List.of() : uploads;
+        List<String> removals = deleteIds == null ? List.of() : deleteIds;
+        if (removals.stream().anyMatch(id -> id == null || id.isBlank())) {
+            throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
+        }
+        FileDTO.FileGroupInfo current = findAndLockRecipeAttachment(currentSn);
+        if (specified && requestedId == null && files.isEmpty() && removals.isEmpty()) return null;
+        String sourceId = requestedId != null ? requestedId
+                : (!specified || !removals.isEmpty()) && current != null ? current.getFileGrpId() : null;
+        if (sourceId == null) {
+            if (!removals.isEmpty()) throw new CustomException(ErrorCode.FILE_ACCESS_DENIED);
+            if (files.isEmpty()) return null;
+            FileDTO.FileGroupInfo target = createGroup(actor.getUserSn());
+            appendFiles(target, files, actor.getUserSn());
+            return target.getFileGrpSn();
+        }
+
+        FileDTO.FileGroupInfo source = lockGroup(sourceId);
+        requireGroupUploader(source, actor);
+        boolean sameGroup = source.getFileGrpSn().equals(currentSn);
+        if (!sameGroup && fileMapper.selectFileAccess(source.getFileGrpSn(), actor.getUserSn()).isLinked()) {
+            throw new CustomException(ErrorCode.FILE_ACCESS_DENIED);
+        }
+        List<FileDTO.FileDetailInfo> existing = fileMapper.selectActiveDetails(source.getFileGrpSn());
+        var activeIds = new HashSet<>(existing.stream().map(FileDTO.FileDetailInfo::getFileId).toList());
+        if (!activeIds.containsAll(removals)) throw new CustomException(ErrorCode.FILE_ACCESS_DENIED);
+        if (files.isEmpty() && removals.isEmpty() && sameGroup) {
+            return existing.isEmpty() ? null : currentSn;
+        }
+
+        var omitted = new HashSet<>(removals);
+        List<FileDTO.FileDetailInfo> retained = existing.stream()
+                .filter(detail -> !omitted.contains(detail.getFileId())).toList();
+        if (files.isEmpty() && retained.isEmpty()) return null;
+        FileDTO.FileGroupInfo target = createGroup(actor.getUserSn());
+
+        List<Path> pending = trackNewFiles();
+        int sort = 0;
+        for (FileDTO.FileDetailInfo detail : retained) {
+            try (InputStream input = Files.newInputStream(storage.read(source.getFilePath(), detail.getFileSaveNm()), NOFOLLOW_LINKS)) {
+                byte[] bytes = input.readNBytes(MAX_FILE_BYTES + 1);
+                if (bytes.length > MAX_FILE_BYTES) throw new CustomException(ErrorCode.FILE_SAVE_ERROR);
+                storage.verifyImage(new ByteArrayInputStream(bytes), detail.getFileExt());
+                storeDetail(target, detail.getFileOrgNm(), detail.getFileExt(), bytes, ++sort, actor.getUserSn(), pending);
+            } catch (IOException e) {
+                throw new CustomException(ErrorCode.FILE_SAVE_ERROR);
+            }
+        }
+        appendFiles(target, files, actor.getUserSn());
+        return target.getFileGrpSn();
+    }
+
+    public void lockRecipeAttachment(Long fileGrpSn) {
+        findAndLockRecipeAttachment(fileGrpSn);
+    }
+
+    private FileDTO.FileGroupInfo findAndLockRecipeAttachment(Long fileGrpSn) {
+        FileDTO.FileGroupInfo group = fileGrpSn == null ? null : fileMapper.selectFileGroupBySn(fileGrpSn);
+        if (group != null) fileMapper.lockFileGroup(group.getFileGrpId());
+        return group;
+    }
+
+    private FileDTO.FileGroupInfo createGroup(Long userSn) {
+        FileDTO.FileGroupInfo group = new FileDTO.FileGroupInfo();
+        group.setFileGrpId(KeygenUtil.generateKey());
+        group.setFilePath(LocalDate.now().format(FOLDER_FORMAT));
+        group.setRgtrSn(userSn);
+        fileMapper.insertFileGroup(group);
+        return group;
+    }
+
+    private void requireMutableGroup(Long groupSn) {
+        if (fileMapper.hasFileHistory(groupSn)) throw new CustomException(ErrorCode.FILE_ACCESS_DENIED);
+    }
+
     private boolean mayRead(FileDTO.FileAccess access, boolean uploader) {
         // 공유 그룹에서는 모든 연결의 열람 범위를 만족해야 한다.
         return access.isLinked() ? access.isReadable() : uploader;
     }
 
     private void appendFiles(FileDTO.FileGroupInfo group, List<MultipartFile> files, Long userSn) {
-        List<Path> pendingFiles = new ArrayList<>();
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCompletion(int status) {
-                if (status == STATUS_ROLLED_BACK) storage.rollback(pendingFiles);
-            }
-        });
+        List<Path> pendingFiles = trackNewFiles();
 
         int sortSeq = fileMapper.selectLastSortSeq(group.getFileGrpSn());
         long total = 0;
@@ -245,21 +323,37 @@ public class FileService {
                     throw new CustomException(ErrorCode.FILE_UPLOAD_LIMIT);
                 }
                 storage.verifyImage(new ByteArrayInputStream(bytes), extension);
-                Path saved = storage.write(group.getFilePath(), extension, bytes, pendingFiles);
-                FileDTO.FileDetailInfo detail = new FileDTO.FileDetailInfo();
-                detail.setFileGrpSn(group.getFileGrpSn());
-                detail.setFileId(KeygenUtil.generateKey());
-                detail.setFileOrgNm(name);
-                detail.setFileSaveNm(saved.getFileName().toString());
-                detail.setFileExt(extension);
-                detail.setFileSize((long) bytes.length);
-                detail.setFileSortSeq(++sortSeq);
-                detail.setRgtrSn(userSn);
-                fileMapper.insertFileDetail(detail);
+                storeDetail(group, name, extension, bytes, ++sortSeq, userSn, pendingFiles);
             } catch (IOException e) {
                 throw new CustomException(ErrorCode.FILE_SAVE_ERROR);
             }
         }
+    }
+
+    private List<Path> trackNewFiles() {
+        List<Path> pendingFiles = new ArrayList<>();
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status == STATUS_ROLLED_BACK) storage.rollback(pendingFiles);
+            }
+        });
+        return pendingFiles;
+    }
+
+    private void storeDetail(FileDTO.FileGroupInfo group, String name, String extension, byte[] bytes,
+                             int sortSeq, Long userSn, List<Path> pendingFiles) throws IOException {
+        Path saved = storage.write(group.getFilePath(), extension, bytes, pendingFiles);
+        FileDTO.FileDetailInfo detail = new FileDTO.FileDetailInfo();
+        detail.setFileGrpSn(group.getFileGrpSn());
+        detail.setFileId(KeygenUtil.generateKey());
+        detail.setFileOrgNm(name);
+        detail.setFileSaveNm(saved.getFileName().toString());
+        detail.setFileExt(extension);
+        detail.setFileSize((long) bytes.length);
+        detail.setFileSortSeq(sortSeq);
+        detail.setRgtrSn(userSn);
+        fileMapper.insertFileDetail(detail);
     }
 
     private FileDTO.FileDetailInfo activeFile(String fileId) {

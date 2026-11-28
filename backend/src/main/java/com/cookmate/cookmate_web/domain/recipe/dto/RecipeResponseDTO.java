@@ -100,6 +100,7 @@ public class RecipeResponseDTO {
     @AllArgsConstructor
     @NoArgsConstructor
     public static class Step {
+        private Long stepSn;
         private Integer stepNo;   // 단계 번호
         private String stepCn;    // 단계 내용
         private String fileGrpId; // 파일 그룹 ID

@@ -60,6 +60,24 @@
         WHERE d.file_id = #{fileId} AND d.del_yn = 'N' AND g.del_yn = 'N'
     </select>
 
+    <sql id="fileHistoryReference">
+        EXISTS (SELECT 1 FROM us_users_hst WHERE file_grp_sn = #{fileGrpSn})
+        OR EXISTS (SELECT 1 FROM rc_recipe_hst WHERE file_grp_sn = #{fileGrpSn})
+        OR EXISTS (SELECT 1 FROM rc_recipe_step_hst WHERE file_grp_sn = #{fileGrpSn})
+        OR EXISTS (SELECT 1 FROM rc_recipe_review_hst WHERE file_grp_sn = #{fileGrpSn})
+        OR EXISTS (SELECT 1 FROM bd_posts_hst WHERE file_grp_sn = #{fileGrpSn})
+    </sql>
+
+    <select id="hasFileHistory" resultType="boolean">
+        SELECT <include refid="fileHistoryReference" />
+    </select>
+
+    <select id="selectActiveDetails" resultType="com.cookmate.cookmate_web.domain.file.dto.FileDTO$FileDetailInfo">
+        SELECT file_id, file_org_nm, file_save_nm, file_ext
+        FROM cm_file_detail WHERE file_grp_sn = #{fileGrpSn} AND del_yn = 'N'
+        ORDER BY file_sort_seq, file_sn
+    </select>
+
     <select id="selectFileAccess" resultType="com.cookmate.cookmate_web.domain.file.dto.FileDTO$FileAccess">
         WITH links (owner_sn, active, visible) AS (
             SELECT r.rgtr_sn, r.del_yn = 'N', r.open_yn = 'Y' AND r.recipe_status_cd = '02'
@@ -81,7 +99,7 @@
             SELECT u.user_sn, u.del_yn = 'N', false
             FROM us_users u WHERE u.file_grp_sn = #{fileGrpSn}
         )
-        SELECT COUNT(*) > 0 AS linked,
+        SELECT (COUNT(*) > 0 OR <include refid="fileHistoryReference" />) AS linked,
                COALESCE(BOOL_AND(active AND (visible OR COALESCE(owner_sn = #{userSn,jdbcType=BIGINT}, false))), false) AS readable,
                COALESCE(BOOL_OR(active AND owner_sn = #{userSn,jdbcType=BIGINT}), false) AS content_owner
         FROM links

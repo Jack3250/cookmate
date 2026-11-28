@@ -3,6 +3,7 @@ package com.cookmate.cookmate_web.domain.recipe.mapper;
 import com.cookmate.cookmate_web.domain.common.dto.LikeDTO;
 import com.cookmate.cookmate_web.domain.recipe.dto.RecipeRequestDTO;
 import com.cookmate.cookmate_web.domain.recipe.dto.RecipeResponseDTO;
+import com.cookmate.cookmate_web.domain.recipe.dto.RecipeWriteDTO;
 import org.apache.ibatis.annotations.Mapper;
 
 import org.apache.ibatis.annotations.Param;
@@ -67,115 +68,37 @@ public interface RecipeMapper {
      */
     RecipeResponseDTO.Detail retrieveRecipeInfo(String recipeId);
 
-    /**
-     * 레시피 정보 등록
-     * @param recipe 레시피 등록 정보
-     * @return 생성된 레시피 시퀀스
-     */
-    int insertRecipeInfo(RecipeRequestDTO.Recipe recipe);
+    RecipeWriteDTO.Row lockOwnedRecipe(@Param("recipeId") String recipeId, @Param("userSn") Long userSn);
+    boolean isActiveCode(@Param("group") String group, @Param("value") String value);
+    int insertRecipeInfo(RecipeWriteDTO.Parent recipe);
+    void updateRecipeInfo(RecipeWriteDTO.Parent recipe);
+    void deleteRecipeInfo(@Param("id") Long id, @Param("actor") Long actor);
 
-    /**
-     * 레시피 정보 수정
-     * @param recipe 수정할 레시피 정보
-     */
-    void updateRecipeInfo(RecipeRequestDTO.Recipe recipe);
+    List<RecipeWriteDTO.Ingredient> listIngredients(Long recipeSn);
+    void insertRecipeIngredient(RecipeWriteDTO.Child<RecipeWriteDTO.Ingredient> row);
+    void updateRecipeIngredient(RecipeWriteDTO.Ingredient row);
+    void deleteRecipeIngredient(Long id);
 
-    /**
-     * 레시피 정보 삭제
-     * @param recipe 레시피 ID, 수정자 키
-     */
-    void deleteRecipeInfo(RecipeRequestDTO.Recipe recipe);
+    List<RecipeWriteDTO.Step> listSteps(Long recipeSn);
+    void insertRecipeStep(RecipeWriteDTO.Child<RecipeWriteDTO.Step> row);
+    void updateRecipeStep(RecipeWriteDTO.Step row);
+    void deleteRecipeStep(Long id);
 
-    /*
-    ======================
-    재료 관련
-    ======================
-     */
-    /**
-     * 레시피 재료 목록 조회
-     * @param recipeSeq 레시피 시퀀스
-     * @return 재료 목록
-     */
+    List<RecipeWriteDTO.TagLink> listTagLinks(Long recipeSn);
+    void insertHashtag(@Param("id") String id, @Param("name") String name, @Param("actor") Long actor);
+    Long findActiveHashtag(String name);
+    void insertRecipeHashtag(@Param("recipeSn") Long recipeSn, @Param("tagSn") Long tagSn);
+    void updateRecipeHashtag(@Param("recipeSn") Long recipeSn, @Param("tagSn") Long tagSn, @Param("deleted") String deleted);
+
+    void snapshotRecipe(@Param("id") Long id, @Param("change") String change);
+    void snapshotIngredient(@Param("id") Long id, @Param("change") String change);
+    void snapshotStep(@Param("id") Long id, @Param("change") String change);
+    void snapshotTagLink(@Param("recipeSn") Long recipeSn, @Param("tagSn") Long tagSn, @Param("change") String change);
+
     List<RecipeResponseDTO.Ingredient> selectRecipeIngredientList(Long recipeSeq);
-
-    /**
-     * 레시피 재료 정보 등록
-     * @param ingredient 재료 정보
-     */
-    void insertRecipeIngredient(RecipeRequestDTO.Ingredient ingredient);
-
-    /**
-     * 레시피 재료 정보 삭제
-     * @param recipeSeq 레시피 시퀀스
-     */
-    void deleteRecipeIngredientList(long recipeSeq);
-
-    /*
-    ======================
-    조리 단계 관련
-    ======================
-     */
-    /**
-     * 레시피 단계 목록 조회
-     * @param recipeSeq 레시피 시퀀스
-     * @return 단계 목록
-     */
     List<RecipeResponseDTO.Step> selectRecipeStepList(long recipeSeq);
-
-    /**
-     * 레시피 단계 정보 등록
-     * @param step 단계 정보
-     */
-    void insertRecipeStep(RecipeRequestDTO.Step step);
-
-    /**
-     * 레시피 단계 정보 삭제
-     * @param recipeSeq 레시피 시퀀스
-     */
-    void deleteRecipeStepList(long recipeSeq);
-
-    /*
-    ======================
-    해시태그 관련
-    ======================
-     */
-    /**
-     * 해시태그명으로 시퀀스 조회
-     * @param tagNm 해시태그명
-     * @return 해시태그 시퀀스
-     */
-    Long selectHashtagSeqByName(String tagNm);
-
-    /**
-     * 해시태그 등록 (존재하면 무시)
-     * @param hashTagInfo 해시태그 정보
-     */
-    void insertHashtag(RecipeRequestDTO.HashtagDTO hashTagInfo);
-
-    /**
-     * 레시피 해시태그 목록 조회
-     * @param recipeSeq 레시피 시퀀스
-     * @return 해시태그 이름 목록
-     */
     List<String> selectRecipeHashtags(Long recipeSeq);
 
-    /**
-     * 레시피-해시태그 매핑 등록
-     * @param hashTagInfo 레시피 일련번호, 해시태그 일련번호 (recipeSeq, hstgSeq)
-     */
-    void insertRecipeHashtag(RecipeRequestDTO.HashtagDTO hashTagInfo);
-
-    /**
-     * 레시피 해시태그 매핑 전체 삭제
-     * @param recipeSeq 레시피 시퀀스
-     */
-    void deleteRecipeHashtags(Long recipeSeq);
-
-    /*
-    ======================
-    좋아요 관련
-    ======================
-     */
     /**
      * 좋아요 신규 등록 및 상태 변경
      * @param request 좋아요 토글 요청 데이터

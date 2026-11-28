@@ -77,6 +77,10 @@ public interface FileMapper {
      */
     FileDTO.FileDetailInfo selectFileDetail(String fileId);
 
+    List<FileDTO.FileDetailInfo> selectActiveDetails(Long fileGrpSn);
+
+    boolean hasFileHistory(Long fileGrpSn);
+
     /**
      * 현재 콘텐츠에 연결된 파일 그룹의 공개 여부와 소유권 조회
      * @param fileGrpSn 파일 그룹 일련번호

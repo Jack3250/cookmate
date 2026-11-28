@@ -1,6 +1,9 @@
 package com.cookmate.cookmate_web.domain.recipe.dto;
 
 import com.cookmate.cookmate_web.domain.common.dto.PageInfoDTO;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.validation.constraints.Pattern;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
@@ -53,7 +56,16 @@ public class RecipeRequestDTO {
         private String categoryCd;         // 카테고리 코드
         private String recipeStatus;       // 레시피 상태
         private String openYn;             // 공개 여부
-        private String fileGrpId;          // 파일 그룹 ID
+        private String fileGrpId;
+        @JsonIgnore
+        private boolean fileGroupSpecified;
+
+        @JsonSetter("fileGrpId")
+        public void setFileGrpId(String fileGrpId) {
+            this.fileGrpId = fileGrpId;
+            this.fileGroupSpecified = true;
+        }
+
         private String rgtrKey;            // 등록자 키
         private String mdfrKey;            // 수정자 키
 
@@ -71,8 +83,19 @@ public class RecipeRequestDTO {
     public static class Ingredient {
         private Long recipeSeq;  // 레시피 시퀀스
         private String ingrdNm;  // 재료 명
-        private Float ingrdAmt;  // 재료 양
+        private String ingrdAmt;  // 재료 양
         private String ingrdUnt; // 재료 단위
+
+        @JsonSetter("ingrdAmt")
+        public void setIngrdAmt(JsonNode amount) {
+            if (amount == null || amount.isNull()) {
+                ingrdAmt = null;
+            } else if (amount.isTextual() || amount.isNumber()) {
+                ingrdAmt = amount.asText();
+            } else {
+                throw new IllegalArgumentException("Ingredient amount must be a number or a string");
+            }
+        }
     }
 
     @Getter
@@ -81,22 +104,19 @@ public class RecipeRequestDTO {
     @AllArgsConstructor
     public static class Step {
         private Long recipeSeq;   // 레시피 시퀀스
+        private Long stepSn;
         private Integer stepNo;   // 단계 번호
         private String stepCn;    // 단계 내용
-        private String fileGrpId; // 파일 그룹 ID
+        private String fileGrpId;
+        @JsonIgnore
+        private boolean fileGroupSpecified;
+
+        @JsonSetter("fileGrpId")
+        public void setFileGrpId(String fileGrpId) {
+            this.fileGrpId = fileGrpId;
+            this.fileGroupSpecified = true;
+        }
 
         private List<String> deleteFileIds; // 삭제 파일 ID
-    }
-
-    @Getter
-    @Setter
-    @NoArgsConstructor
-    @AllArgsConstructor
-    public static class HashtagDTO {
-        private String hstgId;
-        private String tagNm;
-        private String rgtrKey;
-        private Long recipeSeq;
-        private Long hstgSeq;
     }
 }

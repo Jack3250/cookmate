@@ -14,6 +14,7 @@ export function useRecipeForm() {
 
   // 수정 체크 (수정된 내역이 있는지)
   const isModify = useRef(false);
+  const submitting = useRef(false);
 
   // 공통코드 스토어 바인딩
   const fetchCodes = useCodeStore((state) => state.fetchCodes);
@@ -34,7 +35,7 @@ export function useRecipeForm() {
     , cookingTime: ""
     , recipeCn: ""
     , recipeStatusCd: "02"
-    , openYn: "Y" // 공개 여부
+    , openYn: "N" // 공개 여부
   });
 
   // 대표 이미지 상태
@@ -70,9 +71,6 @@ export function useRecipeForm() {
   // 해시태그 상태
   const [hashtags, setHashtags] = useState([]);
   const [hashtagInput, setHashtagInput] = useState("");
-
-  // 삭제할 파일 아이디 목록
-  const [deleteFileIds, setDeleteFileIds] = useState([]);
 
   // 온로드 시 공통코드 비동기 로딩
   useEffect(() => {
@@ -121,7 +119,7 @@ export function useRecipeForm() {
         , cookingTime: data.cookingTime ? String(data.cookingTime) : ""
         , recipeCn: data.recipeCn || ""
         , recipeStatusCd: data.recipeStatus || "02"
-        , openYn: data.openYn || "Y"
+        , openYn: data.openYn || "N"
       });
 
       // 이미지 URL이 비어 있어도 편집 대상의 그룹 ID를 유지한다.
@@ -148,7 +146,8 @@ export function useRecipeForm() {
         setSteps(
           data.steps.map((st, idx) => ({
             id: crypto.randomUUID(),
-            stepNo: st.stepNo || idx + 1
+            stepSn: st.stepSn
+            , stepNo: st.stepNo || idx + 1
             , stepCn: st.stepCn || ""
             , fileGrpId: st.fileGrpId || null
             , previewUrl: st.stepImageUrls && st.stepImageUrls.length > 0 ? st.stepImageUrls[0] : ""
@@ -209,6 +208,7 @@ export function useRecipeForm() {
       setMainImage((prev) => ({
         ...prev
         , file: file
+        , fileGrpId: null
         , previewUrl: previewUrl
       }));
     }
@@ -304,6 +304,7 @@ export function useRecipeForm() {
         next[index] = {
           ...next[index]
           , file: file
+          , fileGrpId: null
           , previewUrl: previewUrl
         };
         return next;
@@ -321,6 +322,7 @@ export function useRecipeForm() {
       next[index] = {
         ...next[index]
         , file: null
+        , fileGrpId: null
         , previewUrl: ""
       };
       return next;
@@ -408,6 +410,7 @@ export function useRecipeForm() {
    * @param {string} statusCd 상태 코드 (임시저장 '01' 등), 없으면 폼의 상태값 사용
    */
   const handleSubmit = async (statusCd) => {
+    if (submitting.current || loading) return;
     // 상태가 있으면 적용 (예: 임시저장 시 01), 아니면 폼의 상태값 사용
     const finalStatusCd = statusCd || recipeForm.recipeStatusCd;
 
@@ -447,7 +450,7 @@ export function useRecipeForm() {
 
     // 유효한 데이터 필터링 (빈 값 무시)
     const validIngredients = ingredients.filter((ing) => ing.ingrdNm.trim() !== "");
-    const validSteps = steps.filter((s) => s.stepCn.trim() !== "" || s.file);
+    const validSteps = steps.filter((s) => s.stepCn.trim() !== "" || s.file || s.fileGrpId);
 
     // 작성완료 시 최소 1개 입력 검증
     if (finalStatusCd !== "01") {
@@ -461,6 +464,7 @@ export function useRecipeForm() {
       }
     }
 
+    submitting.current = true;
     try {
       setLoading(true);
 
@@ -478,42 +482,17 @@ export function useRecipeForm() {
         , openYn: recipeForm.openYn
         , fileGrpId: mainImage.fileGrpId || null
         , hashtags: hashtags
-        , ingredients: validIngredients.map((ing) => {
-          let parsedAmt = null;
-          if (ing.ingrdAmt) {
-            const str = String(ing.ingrdAmt).trim();
-            if (str.includes('/')) {
-              const parts = str.split(' ');
-              if (parts.length === 2) {
-                const whole = parseFloat(parts[0]);
-                const [num, den] = parts[1].split('/');
-                if (!isNaN(whole) && !isNaN(num) && !isNaN(den) && Number(den) !== 0) {
-                  parsedAmt = whole + (parseFloat(num) / parseFloat(den));
-                }
-              } else {
-                const [num, den] = str.split('/');
-                if (!isNaN(num) && !isNaN(den) && Number(den) !== 0) {
-                  parsedAmt = parseFloat(num) / parseFloat(den);
-                }
-              }
-            } else {
-              const num = parseFloat(str);
-              if (!isNaN(num)) parsedAmt = num;
-            }
-          }
-          
-          return {
-            ingrdNm: ing.ingrdNm
-            , ingrdAmt: parsedAmt
-            , ingrdUnt: ing.ingrdUnt
-          };
-        })
+        , ingredients: validIngredients.map((ing) => ({
+          ingrdNm: ing.ingrdNm
+          , ingrdAmt: ing.ingrdAmt.trim() || null
+          , ingrdUnt: ing.ingrdUnt
+        }))
         , steps: validSteps.map((s, idx) => ({
           stepNo: idx + 1 // 필터링 후 번호 재부여
+          , stepSn: s.stepSn
           , stepCn: s.stepCn
           , fileGrpId: s.fileGrpId
         }))
-        , deleteFileIds
       };
 
       formData.append("data", new Blob([JSON.stringify(recipeDto)], { type: "application/json" }));
@@ -546,10 +525,13 @@ export function useRecipeForm() {
       isModify.current = false; // 저장 완료 시 수정 여부 확인 해제
       navigate(`/recipes/detail/${responseId}`);
     } catch (error) {
-      if (error.response?.status !== 413) {
-        gfnToast("common.fail.save", ["레시피"]); // {0} 저장에 실패했습니다. 입력값을 확인해주세요.
-      }
+      const status = error.response?.status;
+      if (status === 401) gfnToast("auth.login.required");
+      else if (status === 404) gfnToast("recipe.not.found");
+      else if (status === 400) gfnToast("valid.common.invalid");
+      else if (status !== 413) gfnToast("common.fail.save", ["레시피"]);
     } finally {
+      submitting.current = false;
       setLoading(false);
     }
   };

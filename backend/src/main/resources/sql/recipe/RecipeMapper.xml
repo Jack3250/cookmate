@@ -153,45 +153,6 @@
           AND R.DEL_YN = 'N'
     </select>
 
-    <insert id="insertRecipeInfo" parameterType="com.cookmate.cookmate_web.domain.recipe.dto.RecipeRequestDTO$Recipe" useGeneratedKeys="true" keyProperty="recipeSeq">
-        /* RecipeMapper.insertRecipeInfo : 레시피 정보 등록 */
-        INSERT INTO RECIPE (RECIPE_ID, RECIPE_TTL, DISH_NM, RECIPE_CN, COOKING_TIME, RECIPE_DIFFICULT_CD,
-                            CATEGORY_CD, FILE_GRP_ID, RGTR_KEY, RECIPE_STATUS, OPEN_YN)
-        VALUES (#{recipeId}, #{recipeTtl}, #{dishNm}, #{recipeCn}, #{cookingTime}, #{recipeDifficultCd},
-                #{categoryCd}, #{fileGrpId}, #{rgtrKey}, #{recipeStatus}, #{openYn})
-    </insert>
-
-    <update id="updateRecipeInfo" parameterType="com.cookmate.cookmate_web.domain.recipe.dto.RecipeRequestDTO$Recipe">
-        /* RecipeMapper.updateRecipeInfo : 레시피 정보 수정 */
-        UPDATE RECIPE
-        SET RECIPE_TTL          = #{recipeTtl}
-          , DISH_NM             = #{dishNm}
-          , RECIPE_CN           = #{recipeCn}
-          , COOKING_TIME        = #{cookingTime}
-          , RECIPE_DIFFICULT_CD = #{recipeDifficultCd}
-          , CATEGORY_CD         = #{categoryCd}
-          , RECIPE_STATUS       = #{recipeStatus}
-          , OPEN_YN             = #{openYn}
-          , FILE_GRP_ID         = #{fileGrpId}
-          , MDFR_KEY            = #{mdfrKey}
-          , MDFCN_DT            = CURRENT_TIMESTAMP
-        WHERE RECIPE_SEQ = #{recipeSeq}
-    </update>
-
-    <update id="deleteRecipeInfo" parameterType="com.cookmate.cookmate_web.domain.recipe.dto.RecipeRequestDTO$Recipe">
-        /* RecipeMapper.deleteRecipeInfo : 레시피 정보 삭제 */
-        UPDATE RECIPE
-           SET DEL_YN   = 'Y'
-             , MDFR_KEY = #{mdfrKey}
-             , MDFCN_DT = CURRENT_TIMESTAMP
-         WHERE RECIPE_ID = #{recipeId}
-    </update>
-
-    <!--
-    ======================
-    재료 관련
-    ======================
-    -->
     <select id="selectRecipeIngredientList" resultType="com.cookmate.cookmate_web.domain.recipe.dto.RecipeResponseDTO$Ingredient">
         SELECT ingrd_nm, ingrd_amt, ingrd_unt
         FROM rc_ingredient
@@ -199,64 +160,13 @@
         ORDER BY ingrd_sort_seq, ingrd_sn
     </select>
 
-    <insert id="insertRecipeIngredient" parameterType="com.cookmate.cookmate_web.domain.recipe.dto.RecipeRequestDTO$Ingredient">
-        /* RecipeMapper.insertRecipeIngredient : 레시피 재료 정보 등록 */
-        INSERT INTO INGREDIENT (RECIPE_SEQ, INGRD_NM, INGRD_AMT, INGRD_UNT)
-        VALUES (#{recipeSeq}, #{ingrdNm}, #{ingrdAmt}, #{ingrdUnt})
-    </insert>
-
-    <update id="deleteRecipeIngredientList" parameterType="long">
-        /* RecipeMapper.deleteRecipeIngredientList : 레시피 재료 정보 삭제 */
-        UPDATE INGREDIENT
-        SET DEL_YN = 'Y'
-        WHERE RECIPE_SEQ = #{recipeSeq}
-    </update>
-
-    <!--
-    ======================
-    조리 단계 관련
-    ======================
-    -->
     <select id="selectRecipeStepList" resultType="com.cookmate.cookmate_web.domain.recipe.dto.RecipeResponseDTO$Step">
-        SELECT s.step_seq AS step_no, s.step_cn, f.file_grp_id
+        SELECT s.step_sn, s.step_seq AS step_no, s.step_cn, f.file_grp_id
         FROM rc_recipe_step s
         LEFT JOIN cm_file_group f ON f.file_grp_sn = s.file_grp_sn AND f.del_yn = 'N'
         WHERE s.recipe_sn = #{recipeSn} AND s.del_yn = 'N'
         ORDER BY s.step_seq, s.step_sn
     </select>
-
-    <insert id="insertRecipeStep" parameterType="com.cookmate.cookmate_web.domain.recipe.dto.RecipeRequestDTO$Step">
-        /* RecipeMapper.insertRecipeStep : 레시피 단계 정보 등록 */
-        INSERT INTO RECIPE_STEP (RECIPE_SEQ, STEP_NO, STEP_CN, FILE_GRP_ID)
-        VALUES (#{recipeSeq}, #{stepNo}, #{stepCn}, #{fileGrpId})
-    </insert>
-
-    <update id="deleteRecipeStepList" parameterType="long">
-        /* RecipeMapper.deleteRecipeStepList : 레시피 단계 정보 삭제 */
-        UPDATE RECIPE_STEP
-        SET DEL_YN = 'Y'
-        WHERE RECIPE_SEQ = #{recipeSeq}
-    </update>
-
-    <!--
-    ======================
-    해시태그 관련
-    ======================
-    -->
-    <select id="selectHashtagSeqByName" parameterType="string" resultType="long">
-        /* RecipeMapper.selectHashtagSeqByName : 해시태그 시퀀스 조회 */
-        SELECT HSTG_SEQ
-        FROM HASHTAG
-        WHERE HSTG_NM = #{tagNm}
-          AND DEL_YN = 'N'
-    </select>
-
-    <insert id="insertHashtag" parameterType="com.cookmate.cookmate_web.domain.recipe.dto.RecipeRequestDTO$HashtagDTO">
-        /* RecipeMapper.insertHashtag : 해시태그 마스터 등록 */
-        INSERT INTO HASHTAG (HSTG_ID, HSTG_NM, RGTR_KEY)
-        VALUES (#{hstgId}, #{tagNm}, #{rgtrKey})
-        ON CONFLICT (HSTG_NM) DO NOTHING
-    </insert>
 
     <select id="selectRecipeHashtags" resultType="string">
         SELECT h.hstg_nm
@@ -265,26 +175,135 @@
         ORDER BY rh.reg_dt, rh.hstg_sn
     </select>
 
-    <insert id="insertRecipeHashtag" parameterType="com.cookmate.cookmate_web.domain.recipe.dto.RecipeRequestDTO$HashtagDTO">
-        /* RecipeMapper.insertRecipeHashtag : 레시피 해시태그 매핑 등록 */
-        INSERT INTO RECIPE_HASHTAG (RECIPE_SEQ, HSTG_SEQ)
-        VALUES (#{recipeSeq}, #{hstgSeq})
-        ON CONFLICT (RECIPE_SEQ, HSTG_SEQ)
-            DO UPDATE SET DEL_YN = 'N'
+    <select id="lockOwnedRecipe" resultType="com.cookmate.cookmate_web.domain.recipe.dto.RecipeWriteDTO$Row">
+        SELECT recipe_sn, recipe_ttl, dish_nm, recipe_cn, cooking_time, recipe_difficult_cd,
+               category_cd, recipe_status_cd, open_yn, file_grp_sn
+        FROM rc_recipe WHERE recipe_id = #{recipeId} AND rgtr_sn = #{userSn} AND del_yn = 'N'
+        FOR UPDATE
+    </select>
+
+    <select id="isActiveCode" resultType="boolean">
+        SELECT EXISTS (
+            SELECT 1 FROM cm_cmmn_detail_cd d JOIN cm_cmmn_master_cd m ON m.grp_cd = d.grp_cd
+            WHERE m.grp_cd = #{group} AND d.cd = #{value}
+              AND m.use_yn = 'Y' AND m.del_yn = 'N' AND d.use_yn = 'Y' AND d.del_yn = 'N'
+        )
+    </select>
+
+    <insert id="insertRecipeInfo" useGeneratedKeys="true" keyProperty="id" keyColumn="recipe_sn">
+        INSERT INTO rc_recipe (recipe_id, rgtr_sn, recipe_ttl, dish_nm, recipe_cn, cooking_time, recipe_difficult_cd, category_cd, recipe_status_cd, open_yn, file_grp_sn)
+        VALUES (#{recipeId}, #{actor}, #{values.title}, #{values.dish}, #{values.content}, #{values.time}, #{values.difficulty}, #{values.category}, #{values.status}, #{values.open}, #{values.group})
     </insert>
 
-    <delete id="deleteRecipeHashtags" parameterType="long">
-        /* RecipeMapper.deleteRecipeHashtags : 레시피 해시태그 매핑 전체 삭제 (논리 삭제) */
-        UPDATE RECIPE_HASHTAG
-        SET DEL_YN = 'Y'
-        WHERE RECIPE_SEQ = #{recipeSeq}
-    </delete>
+    <update id="updateRecipeInfo">
+        UPDATE rc_recipe
+        SET recipe_ttl = #{values.title},
+            dish_nm = #{values.dish},
+            recipe_cn = #{values.content},
+            cooking_time = #{values.time},
+            recipe_difficult_cd = #{values.difficulty},
+            category_cd = #{values.category},
+            recipe_status_cd = #{values.status},
+            open_yn = #{values.open},
+            file_grp_sn = #{values.group},
+            mdfr_sn = #{actor}, mdfcn_dt = CURRENT_TIMESTAMP
+        WHERE recipe_sn = #{id}
+    </update>
 
-    <!--
-    ======================
-    좋아요 관련
-    ======================
-    -->
+    <update id="deleteRecipeInfo">
+        UPDATE rc_recipe SET del_yn = 'Y', mdfr_sn = #{actor}, mdfcn_dt = CURRENT_TIMESTAMP
+        WHERE recipe_sn = #{id}
+    </update>
+
+    <select id="listIngredients" resultType="com.cookmate.cookmate_web.domain.recipe.dto.RecipeWriteDTO$Ingredient">
+        SELECT ingrd_sn, ingrd_nm, ingrd_amt, ingrd_unt, ingrd_sort_seq FROM rc_ingredient
+        WHERE recipe_sn = #{recipeSn} AND del_yn = 'N'
+        ORDER BY ingrd_sort_seq, ingrd_sn
+    </select>
+
+    <insert id="insertRecipeIngredient" useGeneratedKeys="true" keyProperty="id" keyColumn="ingrd_sn">
+        INSERT INTO rc_ingredient (recipe_sn, ingrd_nm, ingrd_amt, ingrd_unt, ingrd_sort_seq)
+        VALUES (#{recipeSn}, #{values.name}, #{values.amount}, #{values.unit}, #{values.order})
+    </insert>
+
+    <update id="updateRecipeIngredient">
+        UPDATE rc_ingredient SET ingrd_nm = #{name}, ingrd_amt = #{amount}, ingrd_unt = #{unit}, ingrd_sort_seq = #{order}
+        WHERE ingrd_sn = #{id}
+    </update>
+
+    <update id="deleteRecipeIngredient">
+        UPDATE rc_ingredient SET del_yn = 'Y' WHERE ingrd_sn = #{id}
+    </update>
+
+    <select id="listSteps" resultType="com.cookmate.cookmate_web.domain.recipe.dto.RecipeWriteDTO$Step">
+        SELECT step_sn, step_seq, step_cn, file_grp_sn FROM rc_recipe_step
+        WHERE recipe_sn = #{recipeSn} AND del_yn = 'N'
+        ORDER BY step_seq, step_sn
+    </select>
+
+    <insert id="insertRecipeStep" useGeneratedKeys="true" keyProperty="id" keyColumn="step_sn">
+        INSERT INTO rc_recipe_step (recipe_sn, step_seq, step_cn, file_grp_sn)
+        VALUES (#{recipeSn}, #{values.order}, #{values.content}, #{values.group})
+    </insert>
+
+    <update id="updateRecipeStep">
+        UPDATE rc_recipe_step SET step_seq = #{order}, step_cn = #{content}, file_grp_sn = #{group}
+        WHERE step_sn = #{id}
+    </update>
+
+    <update id="deleteRecipeStep">
+        UPDATE rc_recipe_step SET del_yn = 'Y' WHERE step_sn = #{id}
+    </update>
+
+    <select id="listTagLinks" resultType="com.cookmate.cookmate_web.domain.recipe.dto.RecipeWriteDTO$TagLink">
+        SELECT hstg_sn, del_yn FROM rc_recipe_hashtag WHERE recipe_sn = #{recipeSn}
+        ORDER BY hstg_sn
+    </select>
+
+    <insert id="insertHashtag">
+        INSERT INTO rc_hashtag (hstg_id, hstg_nm, rgtr_sn)
+        VALUES (#{id}, #{name}, #{actor})
+        ON CONFLICT (hstg_nm) DO NOTHING
+    </insert>
+
+    <select id="findActiveHashtag" resultType="long">
+        SELECT hstg_sn FROM rc_hashtag WHERE hstg_nm = #{name} AND use_yn = 'Y' AND del_yn = 'N'
+    </select>
+
+    <insert id="insertRecipeHashtag">
+        INSERT INTO rc_recipe_hashtag (hstg_sn, recipe_sn) VALUES (#{tagSn}, #{recipeSn})
+    </insert>
+
+    <update id="updateRecipeHashtag">
+        UPDATE rc_recipe_hashtag SET del_yn = #{deleted}
+        WHERE recipe_sn = #{recipeSn} AND hstg_sn = #{tagSn}
+    </update>
+
+    <insert id="snapshotRecipe">
+        INSERT INTO rc_recipe_hst (recipe_sn, recipe_id, recipe_ttl, dish_nm, recipe_cn, cooking_time, recipe_difficult_cd, category_cd, recipe_status_cd, open_yn, file_grp_sn, view_cnt, rgtr_sn, reg_dt, mdfr_sn, mdfcn_dt, del_yn, chg_ymd, chg_hms, chg_se_cd)
+        SELECT recipe_sn, recipe_id, recipe_ttl, dish_nm, recipe_cn, cooking_time, recipe_difficult_cd, category_cd, recipe_status_cd, open_yn, file_grp_sn, view_cnt, rgtr_sn, reg_dt, mdfr_sn, mdfcn_dt, del_yn, TO_CHAR(CURRENT_TIMESTAMP, 'YYYYMMDD'), TO_CHAR(CURRENT_TIMESTAMP, 'HH24MISS'), #{change}
+        FROM rc_recipe WHERE recipe_sn = #{id}
+    </insert>
+
+    <insert id="snapshotIngredient">
+        INSERT INTO rc_ingredient_hst (ingrd_sn, recipe_sn, ingrd_nm, ingrd_amt, ingrd_unt, reg_dt, del_yn, ingrd_sort_seq, chg_ymd, chg_hms, chg_se_cd)
+        SELECT ingrd_sn, recipe_sn, ingrd_nm, ingrd_amt, ingrd_unt, reg_dt, del_yn, ingrd_sort_seq, TO_CHAR(CURRENT_TIMESTAMP, 'YYYYMMDD'), TO_CHAR(CURRENT_TIMESTAMP, 'HH24MISS'), #{change}
+        FROM rc_ingredient WHERE ingrd_sn = #{id}
+    </insert>
+
+    <insert id="snapshotStep">
+        INSERT INTO rc_recipe_step_hst (step_sn, recipe_sn, step_seq, step_cn, file_grp_sn, del_yn, chg_ymd, chg_hms, chg_se_cd)
+        SELECT step_sn, recipe_sn, step_seq, step_cn, file_grp_sn, del_yn, TO_CHAR(CURRENT_TIMESTAMP, 'YYYYMMDD'), TO_CHAR(CURRENT_TIMESTAMP, 'HH24MISS'), #{change}
+        FROM rc_recipe_step WHERE step_sn = #{id}
+    </insert>
+
+    <insert id="snapshotTagLink">
+        INSERT INTO rc_recipe_hashtag_hst (hstg_sn, recipe_sn, reg_dt, del_yn, chg_ymd, chg_hms, chg_se_cd)
+        SELECT hstg_sn, recipe_sn, reg_dt, del_yn, TO_CHAR(CURRENT_TIMESTAMP, 'YYYYMMDD'), TO_CHAR(CURRENT_TIMESTAMP, 'HH24MISS'), #{change}
+        FROM rc_recipe_hashtag WHERE recipe_sn = #{recipeSn} AND hstg_sn = #{tagSn}
+    </insert>
+
+
     <select id="upsertLike"
             parameterType="com.cookmate.cookmate_web.domain.common.dto.LikeDTO$Request"
             resultType="com.cookmate.cookmate_web.domain.common.dto.LikeDTO$Response">
