@@ -92,6 +92,9 @@ class FileContractTest {
         props.add("spring.datasource.password", () -> "");
         props.add("file.upload-dir", STORAGE::toString);
         props.add("file.cleanup.storage-dir", STORAGE::toString);
+        props.add("file.cleanup.database", () -> URI.create(System.getenv("COOKMATE_TEST_DB_URL").substring(5)).getPath().substring(1));
+        props.add("file.cleanup.schema", () -> "cookmate");
+        props.add("file.cleanup.role", () -> "cookmate");
     }
 
     @LocalServerPort
@@ -575,6 +578,21 @@ class FileContractTest {
             Files.deleteIfExists(preserved);
             Files.delete(outside);
         }
+    }
+
+    @Test
+    void cleanupRequiresTheDatabaseEvenWithAVerifiedStorageMarker() throws Exception {
+        long actor = account("01").sn();
+        LocalDateTime cutoff = cutoff();
+        CleanupFile file = cleanupFile(cleanupGroup(actor, "2030/01/09", "N"), actor, "Y", cutoff);
+        String actual = jdbc.queryForObject("SELECT current_database()", String.class);
+        assertThat(mapper.isCleanupDatabase(actual, "cookmate", "cookmate")).isTrue();
+        assertThat(mapper.isCleanupDatabase(actual, "cookmate_tobe", "cookmate")).isFalse();
+        assertThat(mapper.isCleanupDatabase(actual, "cookmate", "cookmate_tobe_dev")).isFalse();
+        var unsafe = new FileCleanupService(mapper, storage, STORAGE.toString(), actual, "cookmate_tobe", "cookmate");
+        assertThatThrownBy(() -> unsafe.deleteExpiredFile(file.candidate(), cutoff)).isInstanceOf(IllegalStateException.class);
+        assertThat(metadata(file)).isEqualTo(1);
+        assertThat(file.path()).exists();
     }
 
     @Test

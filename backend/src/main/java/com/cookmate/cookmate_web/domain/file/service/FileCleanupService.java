@@ -23,17 +23,33 @@ public class FileCleanupService {
     private final FileMapper fileMapper;
     private final FileStorage storage;
     private final String cleanupRoot;
+    private final String database;
+    private final String schema;
+    private final String role;
 
     public FileCleanupService(FileMapper fileMapper, FileStorage storage,
-                              @Value("${file.cleanup.storage-dir:}") String cleanupRoot) {
+                              @Value("${file.cleanup.storage-dir:}") String cleanupRoot,
+                              @Value("${file.cleanup.database:cookmate}") String database,
+                              @Value("${file.cleanup.schema:cookmate_tobe}") String schema,
+                              @Value("${file.cleanup.role:cookmate_tobe_dev}") String role) {
         this.fileMapper = fileMapper;
         this.storage = storage;
         this.cleanupRoot = cleanupRoot;
+        this.database = database;
+        this.schema = schema;
+        this.role = role;
     }
 
     /** 잘못된 저장소 설정에서는 후보 조회에 앞서 정리를 중단한다. */
     public void verifyStorage() throws IOException {
+        verifyDatabase();
         storage.verifyCleanupRoot(cleanupRoot);
+    }
+
+    private void verifyDatabase() {
+        if (!fileMapper.isCleanupDatabase(database, schema, role)) {
+            throw new IllegalStateException("Unexpected database connection for file cleanup");
+        }
     }
 
     /**
@@ -45,6 +61,7 @@ public class FileCleanupService {
     @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED,
             rollbackFor = IOException.class)
     public boolean deleteExpiredFile(FileDTO.CleanupCandidate candidate, LocalDateTime cutoff) throws IOException {
+        verifyDatabase();
         Long groupSn = candidate.fileGrpSn();
         FileDTO.FileGroupInfo group = fileMapper.lockCleanupGroup(groupSn);
         if (group == null) return false;

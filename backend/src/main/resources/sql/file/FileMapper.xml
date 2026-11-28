@@ -144,6 +144,31 @@
         AND d.del_dt &gt;= d.reg_dt AND d.del_dt &lt;= #{cutoff}
     </sql>
 
+    <select id="isCleanupDatabase" resultType="boolean" useCache="false" flushCache="true">
+        SELECT current_database() = #{database} AND current_schema() = #{schema} AND current_user = #{role}
+        AND NOT EXISTS (
+            SELECT 1
+            FROM (VALUES ('cm_file_group'),
+                         ('cm_file_detail'),
+                         ('us_users'),
+                         ('rc_recipe'),
+                         ('rc_recipe_step'),
+                         ('rc_recipe_review'),
+                         ('bd_posts'),
+                         ('us_users_hst'),
+                         ('rc_recipe_hst'),
+                         ('rc_recipe_step_hst'),
+                         ('rc_recipe_review_hst'),
+                         ('bd_posts_hst')) AS required(table_name)
+            WHERE NOT EXISTS (
+                SELECT 1 FROM pg_catalog.pg_class c
+                JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                WHERE c.oid = pg_catalog.to_regclass(required.table_name)
+                  AND n.nspname = #{schema} AND c.relkind IN ('r', 'p')
+            )
+        )
+    </select>
+
     <select id="selectCleanupCutoff" resultType="java.time.LocalDateTime">
         SELECT LOCALTIMESTAMP - INTERVAL '30 days'
     </select>

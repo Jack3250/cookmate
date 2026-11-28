@@ -3,10 +3,11 @@ import client from './axiosConfig';
 /**
  * 레시피 정보 목록 페이징 및 조건 조회
  * @param {Object} params 검색 및 페이징 조건 (categoryCd, recipeDifficultCd, searchKeyword, page, pageSize)
+ * @param {AbortSignal} [signal] 이전 목록 요청 취소 신호
  * @returns {Promise<Object>} 레시피 검색 및 페이징 결과 DTO
  */
-export const selectRecipeInfoList = async (params) => {
-  const response = await client.get('/recipe/list', { params });
+export const selectRecipeInfoList = async (params, signal) => {
+  const response = await client.get('/recipe/list', { params, signal });
   return response.data;
 };
 

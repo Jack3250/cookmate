@@ -1,7 +1,5 @@
 import React from 'react';
-import Announcement from '../../components/mainPage/Announcement';
 import BestRecipe from '../../components/mainPage/BestRecipe';
-import LivePost from '../../components/mainPage/LivePost';
 import RecentRecipe from '../../components/mainPage/ResentRecipe';
 
 
@@ -23,15 +21,10 @@ function MainPage() {
 
   return (
     <> 
-      {/* 공지사항 */}
-      <Announcement />
-
       {/* 인기 레시피 */}
       <BestRecipe recipes={bestRecipes} />
 
-      {/* 실시간 게시글 */}
-      <LivePost />
-      
+
       {/* 방금 올라온 레시피 */}
       <RecentRecipe recipes={recentRecipes} />
     </>

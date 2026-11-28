@@ -126,7 +126,6 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/users/login").permitAll()
                         .requestMatchers(HttpMethod.GET, "/users/me", "/recipe/selectTempRecipeList").authenticated()
                         .requestMatchers(protectedWrites).authenticated()
-                        .requestMatchers("/admin/**").hasRole("ADMIN")
                         .anyRequest().denyAll())
                 .build();
     }

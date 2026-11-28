@@ -2,7 +2,12 @@ package com.cookmate.cookmate_web;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import jakarta.servlet.http.HttpSession;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.web.filter.OncePerRequestFilter;
+import java.io.IOException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -14,8 +19,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RestController;
 
 import java.net.CookieManager;
 import java.net.CookiePolicy;
@@ -34,7 +37,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"server.address=127.0.0.1", "server.servlet.session.cookie.secure=false",
                 "spring.sql.init.mode=never"})
-@Import(UserSessionContractTest.AdminProbe.class)
+@Import(UserSessionContractTest.ExpiryProbe.class)
 @EnabledIfEnvironmentVariable(named = "COOKMATE_TEST_DB_URL",
         matches = "jdbc:postgresql://127[.]0[.]0[.]1:[0-9]+/cookmate_p001_[a-z0-9]+[?]currentSchema=cookmate")
 class UserSessionContractTest {
@@ -89,7 +92,7 @@ class UserSessionContractTest {
         assertThat(me.statusCode()).isEqualTo(200);
         assertThat(json.readTree(me.body()).path("userRoleCd").asText()).isEqualTo("02");
         assertThat(json.readTree(me.body()).has("userSn")).isFalse();
-        assertThat(browser.send("GET", "/admin/p001-test", null, null).statusCode()).isEqualTo(200);
+        assertThat(browser.send("GET", "/admin/dashboard", null, null).statusCode()).isEqualTo(403);
         assertThat(browser.send("POST", "/users/logout", null, beforeLogin).statusCode()).isEqualTo(403);
 
         String loggedInSession = browser.sessionId();
@@ -115,7 +118,7 @@ class UserSessionContractTest {
         Browser browser = new Browser();
         assertThat(browser.send("POST", "/users/login", loginBody(admin, false), browser.csrf()).statusCode())
                 .isEqualTo(200);
-        assertThat(browser.send("GET", "/admin/p001-test/expire", null, null).statusCode()).isEqualTo(200);
+        assertThat(browser.send("GET", "/users/me?fixture-expire=true", null, null).statusCode()).isEqualTo(200);
 
         TimeUnit.SECONDS.sleep(2);
         assertThat(browser.send("GET", "/users/me", null, null).statusCode()).isEqualTo(401);
@@ -132,7 +135,7 @@ class UserSessionContractTest {
                         && cookie.contains("HttpOnly") && cookie.contains("SameSite=Lax")))
                 .as("normal member can retain a persistent session").isTrue();
         assertThat(browser.send("GET", "/users/me", null, null).statusCode()).isEqualTo(200);
-        assertThat(browser.send("GET", "/admin/p001-test", null, null).statusCode()).isEqualTo(403);
+        assertThat(browser.send("GET", "/admin/dashboard", null, null).statusCode()).isEqualTo(403);
     }
 
     @Test
@@ -164,7 +167,7 @@ class UserSessionContractTest {
         jdbc.update("UPDATE us_users SET user_role_cd = '01' WHERE lgn_id = ?", admin.login());
         var me = browser.send("GET", "/users/me", null, null);
         assertThat(json.readTree(me.body()).path("userRoleCd").asText()).isEqualTo("01");
-        assertThat(browser.send("GET", "/admin/p001-test", null, null).statusCode()).isEqualTo(403);
+        assertThat(browser.send("GET", "/admin/dashboard", null, null).statusCode()).isEqualTo(403);
 
         jdbc.update("UPDATE us_users SET user_status_cd = '02' WHERE lgn_id = ?", admin.login());
         assertThat(browser.send("GET", "/users/me", null, null).statusCode()).isEqualTo(401);
@@ -190,7 +193,12 @@ class UserSessionContractTest {
         assertThat(browser.send("POST", "/users/regist", null, csrf).statusCode()).isEqualTo(403);
         assertThat(browser.send("POST", "/users/find-pw", null, csrf).statusCode()).isEqualTo(403);
         assertThat(browser.send("GET", "/users/check-id?loginId=missing", null, null).statusCode()).isEqualTo(403);
-        assertThat(browser.send("GET", "/boards", null, null).statusCode()).isEqualTo(403);
+        for (String route : List.of("/boards", "/admin/dashboard", "/mypage", "/recipe/reviews")) {
+            assertThat(browser.send("GET", route, null, null).statusCode()).isEqualTo(403);
+        }
+        for (String route : List.of("/users/find-id", "/boards/comments", "/recipe/reviews", "/admin/messages")) {
+            assertThat(browser.send("POST", route, null, csrf).statusCode()).isEqualTo(403);
+        }
         assertThat(browser.send("POST", "/recipe/insert", null, null).statusCode()).isEqualTo(403);
     }
 
@@ -244,16 +252,15 @@ class UserSessionContractTest {
     }
 
     @TestComponent
-    @RestController
-    static class AdminProbe {
-        @GetMapping("/admin/p001-test")
-        String adminOnly() {
-            return "ok";
-        }
-
-        @GetMapping("/admin/p001-test/expire")
-        void expireAfterOneSecond(HttpSession session) {
-            session.setMaxInactiveInterval(1);
+    static class ExpiryProbe extends OncePerRequestFilter {
+        @Override
+        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
+                throws ServletException, IOException {
+            chain.doFilter(request, response);
+            if ("/users/me".equals(request.getRequestURI()) && "true".equals(request.getParameter("fixture-expire"))
+                    && response.getStatus() == 200 && request.getSession(false) != null) {
+                request.getSession(false).setMaxInactiveInterval(1);
+            }
         }
     }
 }

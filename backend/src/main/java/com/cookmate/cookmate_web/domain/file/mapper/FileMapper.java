@@ -113,6 +113,10 @@ public interface FileMapper {
      */
     void deleteAllFileDetail(Long fileGrpSn);
 
+    /** 정리 전용 연결과 정리 SQL에서 해석되는 테이블의 소속을 확인한다. */
+    boolean isCleanupDatabase(@Param("database") String database, @Param("schema") String schema,
+                              @Param("role") String role);
+
     /** 논리삭제 시각과 같은 DB 세션의 시각 기준으로 계산한 정리 경계. */
     LocalDateTime selectCleanupCutoff();
 

@@ -15,6 +15,7 @@ const INITIAL_FORM_STATE = {
 
 const INITIAL_QUERY_STATE = {
   ...INITIAL_FORM_STATE
+  , searchKeyword: ""
   , sortType: "latest"
   , page: 1
 };
@@ -29,21 +30,33 @@ export function useRecipeList() {
   const getCodeName = useCodeStore((state) => state.getCodeName);
   const getCodeList = useCodeStore((state) => state.getCodeList);
 
-  // URL 쿼리 파라미터 기반 초기 카테고리값 획득
-  const [searchParams, setSearchParams] = useSearchParams();
+  // 메뉴와 사이드바 검색에서 전달한 조건
+  const [searchParams] = useSearchParams();
   const urlCategoryCode = searchParams.get("categoryCd") || "";
+  const urlKeyword = searchParams.get("searchKeyword") || "";
 
   // 검색 버튼 누르기 전 조건 임시 저장
   const [formState, setFormState] = useState({
     ...INITIAL_FORM_STATE
+    , searchInput: urlKeyword
     , categoryCd: urlCategoryCode
   });
 
   // 백엔드 조회 검색 조건
   const [queryState, setQueryState] = useState({
     ...INITIAL_QUERY_STATE
+    , searchKeyword: urlKeyword
     , categoryCd: urlCategoryCode
   });
+
+  // 탐색으로 URL 조건이 바뀐 경우 현재 입력과 조회 상태에 적용한다.
+  const urlFilter = JSON.stringify([urlCategoryCode, urlKeyword]);
+  const [appliedUrlFilter, setAppliedUrlFilter] = useState(urlFilter);
+  if (appliedUrlFilter !== urlFilter) {
+    setAppliedUrlFilter(urlFilter);
+    setFormState({ ...formState, searchInput: urlKeyword, categoryCd: urlCategoryCode });
+    setQueryState({ ...queryState, searchKeyword: urlKeyword, categoryCd: urlCategoryCode, page: 1 });
+  }
 
   // 백엔드 응답 데이터 및 로딩 상태
   const [pageData, setPageData] = useState({
@@ -61,21 +74,42 @@ export function useRecipeList() {
 
   // 확정 쿼리 상태 변경 시에만 백엔드 재조회 실행
   useEffect(() => {
-    loadRecipes();
-  }, [queryState]);
+    const controller = new AbortController();
+    const loadRecipes = async () => {
+      try {
+        // 로딩 상태 실행
+        setPageData((prev) => ({ ...prev, loading: true }));
 
-  // URL 카테고리 변경 시 폼 및 쿼리 상태 동기화 및 즉시 조회
-  useEffect(() => {
-    setFormState((prev) => ({
-      ...prev
-      , categoryCd: urlCategoryCode
-    }));
-    setQueryState((prev) => ({
-      ...prev
-      , categoryCd: urlCategoryCode
-      , page: 1
-    }));
-  }, [urlCategoryCode]);
+        // 목록 조회 실행
+        const response = await selectRecipeInfoList({
+          categoryCd: queryState.categoryCd
+          , recipeDifficultCd: queryState.recipeDifficultCd
+          , searchKeyword: queryState.searchKeyword
+          , dateRange: queryState.dateRange
+          , sortType: queryState.sortType
+          , page: queryState.page
+          , pageSize: queryState.pageSize
+        }, controller.signal);
+        if (controller.signal.aborted) return;
+
+        // 응답 데이터 페이징 정보 적용
+        setPageData({
+          recipes: response.list || []
+          , totalCount: response.totalCount || 0
+          , totalPageCount: response.totalPageCount || 0
+          , loading: false
+        });
+
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        console.error("레시피 목록 로드 실패:", error);
+        gfnToast("common.fail.load", ["데이터"]); // {0}을(를) 불러오는 데 실패했습니다.
+        setPageData((prev) => ({ ...prev, loading: false }));
+      }
+    };
+    loadRecipes();
+    return () => controller.abort();
+  }, [queryState]);
 
   /**
    * 임시 검색 조건 업데이트
@@ -95,40 +129,6 @@ export function useRecipeList() {
       ...prev
       , ...newValues
     }));
-  };
-
-  /**
-   * 백엔드 API 레시피 목록 조회
-   */
-  const loadRecipes = async () => {
-    try {
-      // 로딩 상태 실행
-      setPageData((prev) => ({ ...prev, loading: true }));
-
-      // 목록 조회 실행
-      const response = await selectRecipeInfoList({
-        categoryCd: queryState.categoryCd
-        , recipeDifficultCd: queryState.recipeDifficultCd
-        , searchKeyword: queryState.searchKeyword
-        , dateRange: queryState.dateRange
-        , sortType: queryState.sortType
-        , page: queryState.page
-        , pageSize: queryState.pageSize
-      });
-
-      // 응답 데이터 페이징 정보 적용
-      setPageData({
-        recipes: response.list || []
-        , totalCount: response.totalCount || 0
-        , totalPageCount: response.totalPageCount || 0
-        , loading: false
-      });
-
-    } catch (error) {
-      console.error("레시피 목록 로드 실패:", error);
-      gfnToast("common.fail.load", ["데이터"]); // {0}을(를) 불러오는 데 실패했습니다.
-      setPageData((prev) => ({ ...prev, loading: false }));
-    }
   };
 
   /**

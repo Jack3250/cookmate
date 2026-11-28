@@ -79,6 +79,9 @@ class RecipeReadContractTest {
         props.add("spring.datasource.password", () -> "");
         props.add("file.upload-dir", STORAGE::toString);
         props.add("file.cleanup.storage-dir", STORAGE::toString);
+        props.add("file.cleanup.database", () -> URI.create(System.getenv("COOKMATE_TEST_DB_URL").substring(5)).getPath().substring(1));
+        props.add("file.cleanup.schema", () -> "cookmate");
+        props.add("file.cleanup.role", () -> "cookmate");
     }
 
     @LocalServerPort
