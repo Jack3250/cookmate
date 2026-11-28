@@ -82,7 +82,7 @@
             FROM us_users u WHERE u.file_grp_sn = #{fileGrpSn}
         )
         SELECT COUNT(*) > 0 AS linked,
-               COALESCE(BOOL_OR(active AND visible), false) AS public_read,
+               COALESCE(BOOL_AND(active AND (visible OR COALESCE(owner_sn = #{userSn,jdbcType=BIGINT}, false))), false) AS readable,
                COALESCE(BOOL_OR(active AND owner_sn = #{userSn,jdbcType=BIGINT}), false) AS content_owner
         FROM links
     </select>

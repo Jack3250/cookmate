@@ -1,7 +1,8 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { retrieveRecipeInfo, deleteRecipeInfo, toggleRecipeLike } from '../../api/recipeApi';
 import useCodeStore from '../../stores/useCodeStore';
+import useUserStore from '../../stores/useUserStore';
 import { gfnToast } from '../../utils/toastUtils';
 import { gfnConfirm } from '../../utils/confirmUtils';
 import { useLike } from '../../hooks/useLike';
@@ -17,9 +18,10 @@ function RecipeDetailPage() {
   const { recipeId } = useParams();
   const navigate = useNavigate();
 
-  // 상태값 정의
-  const [recipe, setRecipe] = useState(null); // 레시피 상세 데이터
-  const [loading, setLoading] = useState(true); // 로딩 상태
+  const [result, setResult] = useState(null);
+  const loading = result?.recipeId !== recipeId;
+  const recipe = loading ? null : result.recipe;
+  const isLoggedIn = useUserStore((state) => state.isLoggedIn);
 
   // 좋아요 공통 훅 사용
   const { isLiked, likeCnt, handleLikeClick } = useLike({
@@ -33,35 +35,27 @@ function RecipeDetailPage() {
   const fetchCodes = useCodeStore((state) => state.fetchCodes);
   const getCodeName = useCodeStore((state) => state.getCodeName);
 
-  /**
-   * 백엔드 API를 통해 레시피 상세 정보 및 공통코드를 가져오는 함수
-   */
-  const loadRecipeDetail = async () => {
-    try {
-      setLoading(true);
-      // 공통코드 로드 병렬 처리 (카테고리 및 난이도)
-      await Promise.all([
-        fetchCodes('CATEGORY_CD'),
-        fetchCodes('RECIPE_DIFFICULT_CD')
-      ]);
-
-      const data = await retrieveRecipeInfo(recipeId);
-      setRecipe(data);
-    } catch (error) {
-      console.error('레시피 상세 조회 실패:', error);
-      gfnToast('common.fail.load', ['레시피 정보']); // {0}을(를) 불러오는 데 실패했습니다.
-      navigate(-1); // 이전 페이지로 돌아감
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // 컴포넌트 마운트 및 recipeId 변경 시 상세 데이터 로드
   useEffect(() => {
-    if (recipeId) {
-      loadRecipeDetail();
-    }
-  }, [recipeId]);
+    const controller = new AbortController();
+
+    const loadRecipeDetail = async () => {
+      try {
+        await Promise.all([
+          fetchCodes('CATEGORY_CD'),
+          fetchCodes('RECIPE_DIFFICULT_CD')
+        ]);
+        if (controller.signal.aborted) return;
+
+        const data = await retrieveRecipeInfo(recipeId, controller.signal);
+        if (!controller.signal.aborted) setResult({ recipeId, recipe: data });
+      } catch {
+        if (!controller.signal.aborted) setResult({ recipeId, recipe: null });
+      }
+    };
+
+    loadRecipeDetail();
+    return () => controller.abort();
+  }, [recipeId, fetchCodes]);
 
   /**
    * 레시피 삭제 처리 함수
@@ -112,6 +106,7 @@ function RecipeDetailPage() {
       <RecipeHeader
         recipe={recipe}
         getCodeName={getCodeName}
+        canManage={isLoggedIn && recipe.isOwner === true}
         onEdit={() => navigate(`/recipes/edit/${recipe.recipeId}`)}
         onDelete={handleDelete}
       />

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { retrieveRecipeInfo, insertRecipeInfo, updateRecipeInfo } from "../api/recipeApi";
 import useCodeStore from "../stores/useCodeStore";
@@ -102,21 +102,15 @@ export function useRecipeForm() {
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, []);
 
-  // 수정 모드 시 기존 레시피 데이터 로드
-  useEffect(() => {
-    if (isEditMode) {
-      loadOriginalRecipe();
-    }
-  }, [recipeId]);
-
   /**
    * 수정할 레시피 원본 데이터 로드 함수
    */
-  const loadOriginalRecipe = async () => {
+  const loadOriginalRecipe = useCallback(async (signal) => {
     try {
       setLoading(true);
 
-      const data = await retrieveRecipeInfo(recipeId);
+      const data = await retrieveRecipeInfo(recipeId, signal);
+      if (signal.aborted) return;
 
       // 기본 정보 세팅
       setRecipeForm({
@@ -130,14 +124,12 @@ export function useRecipeForm() {
         , openYn: data.openYn || "Y"
       });
 
-      // 대표 이미지 세팅
-      if (data.mainImageUrls && data.mainImageUrls.length > 0) {
-        setMainImage({
-          file: null
-          , previewUrl: data.mainImageUrls[0]
-          , fileGrpId: data.fileGrpId || null
-        });
-      }
+      // 이미지 URL이 비어 있어도 편집 대상의 그룹 ID를 유지한다.
+      setMainImage({
+        file: null
+        , previewUrl: data.mainImageUrls?.[0] || ""
+        , fileGrpId: data.fileGrpId || null
+      });
 
       // 재료 정보 세팅
       if (data.ingredients && data.ingredients.length > 0) {
@@ -171,12 +163,25 @@ export function useRecipeForm() {
       }
 
     } catch (error) {
-      console.error("레시피 조회 실패:", error);
-      gfnToast("common.fail.load", ["레시피 정보"]); // {0}을(를) 불러오는 데 실패했습니다.
+      if (!signal.aborted) {
+        console.error("레시피 조회 실패:", error);
+        gfnToast("common.fail.load", ["레시피 정보"]);
+      }
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
-  };
+  }, [recipeId]);
+
+  useEffect(() => {
+    if (!recipeId) return;
+    const controller = new AbortController();
+
+    // 개발 모드의 효과 재실행에서 정리된 요청은 조회수 집계 전에 건너뛴다.
+    queueMicrotask(() => {
+      if (!controller.signal.aborted) loadOriginalRecipe(controller.signal);
+    });
+    return () => controller.abort();
+  }, [recipeId, loadOriginalRecipe]);
 
   /**
    * 기본 정보 입력값 변경 핸들러

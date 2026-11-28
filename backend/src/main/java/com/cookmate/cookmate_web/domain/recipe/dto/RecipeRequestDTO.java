@@ -1,6 +1,7 @@
 package com.cookmate.cookmate_web.domain.recipe.dto;
 
 import com.cookmate.cookmate_web.domain.common.dto.PageInfoDTO;
+import jakarta.validation.constraints.Pattern;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -26,11 +27,15 @@ public class RecipeRequestDTO {
     @Getter
     @Setter
     public static class Search extends PageInfoDTO {
-        private String categoryCd;        // 카테고리 코드
-        private String recipeDifficultCd; // 레시피 난이도 코드
-        private String searchKeyword;     // 검색어
-        private String dateRange;         // 작성일 기간 (1D, 1W, 1M, 전체: 빈 값 '')
-        private String sortType;          // 정렬 기준 (popular, latest, views, comment)
+        @Pattern(regexp = "(?:[0-9]{2})?", message = "valid.common.invalid")
+        private String categoryCd;
+        @Pattern(regexp = "(?:[0-9]{2})?", message = "valid.common.invalid")
+        private String recipeDifficultCd;
+        private String searchKeyword;
+        @Pattern(regexp = "(?:1D|1W|1M)?", message = "valid.common.invalid")
+        private String dateRange;
+        @Pattern(regexp = "(?:popular|latest|views|comment)?", message = "valid.common.invalid")
+        private String sortType; // 기존 comment 요청은 최신순으로 처리
     }
 
     @Getter

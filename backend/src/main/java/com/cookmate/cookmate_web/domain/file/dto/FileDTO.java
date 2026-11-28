@@ -51,7 +51,7 @@ public class FileDTO {
     @Setter
     public static class FileAccess {
         private boolean linked;
-        private boolean publicRead;
+        private boolean readable;
         private boolean contentOwner;
     }
 

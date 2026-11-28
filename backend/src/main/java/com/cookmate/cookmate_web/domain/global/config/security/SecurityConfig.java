@@ -122,10 +122,9 @@ public class SecurityConfig {
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.GET, "/users/csrf", "/common/messages",
                                 "/common/code/{grpCd}", "/menu/list", "/files/view/{fileId}",
-                                "/files/download/{fileId}", "/recipe/list").permitAll()
+                                "/files/download/{fileId}", "/recipe/list", "/recipe/detail/{recipeId}").permitAll()
                         .requestMatchers(HttpMethod.POST, "/users/login").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/users/me", "/recipe/selectTempRecipeList",
-                                "/recipe/detail/{recipeId}").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/users/me", "/recipe/selectTempRecipeList").authenticated()
                         .requestMatchers(protectedWrites).authenticated()
                         .requestMatchers("/admin/**").hasRole("ADMIN")
                         .anyRequest().denyAll())

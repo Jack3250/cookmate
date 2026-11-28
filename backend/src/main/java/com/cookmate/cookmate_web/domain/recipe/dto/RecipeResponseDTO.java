@@ -70,6 +70,7 @@ public class RecipeResponseDTO {
         private Integer viewCnt;          // 조회 수
         private Integer likeCnt;          // 좋아요 수
         private Boolean isLiked;          // 좋아요 여부
+        private Boolean isOwner;          // 요청한 회원이 작성자인지 여부
         private String writerName;        // 작성자 명
         private LocalDateTime regDt;      // 등록 일시
         private String recipeStatus;      // 레시피 상태
@@ -89,7 +90,7 @@ public class RecipeResponseDTO {
     @NoArgsConstructor
     public static class Ingredient {
         private String ingrdNm;  // 재료 명
-        private Float ingrdAmt;  // 재료 양
+        private String ingrdAmt; // 재료 양
         private String ingrdUnt; // 재료 단위
     }
 

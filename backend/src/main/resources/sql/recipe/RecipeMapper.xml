@@ -7,111 +7,122 @@
     레시피 관련
     ======================
     -->
-    <select id="selectRecipeInfoList"
-            parameterType="com.cookmate.cookmate_web.domain.recipe.dto.RecipeRequestDTO$Search"
-            resultType="com.cookmate.cookmate_web.domain.recipe.dto.RecipeResponseDTO$Summary">
-        /* RecipeMapper.selectRecipeInfoList : 레시피 정보 목록 페이징 및 조건 조회 */
-        <include refid="pagination.start" />
-        SELECT R.RECIPE_SEQ
-             , R.RECIPE_ID
-             , R.RECIPE_TTL
-             , R.DISH_NM
-             , R.RECIPE_CN
-             , R.COOKING_TIME
-             , R.RECIPE_DIFFICULT_CD
-             , R.CATEGORY_CD
-             , R.VIEW_CNT
-             , (SELECT COUNT(*) FROM LIKES L WHERE L.TGT_SEQ = R.RECIPE_SEQ) AS LIKE_CNT
-             , U.USER_NM AS WRITER_NAME
-             , R.FILE_GRP_ID
-             , R.REG_DT
-        FROM RECIPE R
-        INNER JOIN USERS U
-           ON R.RGTR_KEY = U.USER_KEY
-          AND U.DEL_YN = 'N'
-        WHERE R.DEL_YN = 'N'
-          AND R.RECIPE_STATUS = '02'
+    <sql id="publicRecipe">
+        r.recipe_status_cd = '02' AND r.open_yn = 'Y' AND r.del_yn = 'N'
+    </sql>
+
+    <sql id="activeRecipeTags">
+        FROM rc_recipe_hashtag rh
+        JOIN rc_hashtag h ON h.hstg_sn = rh.hstg_sn
+        WHERE rh.del_yn = 'N' AND h.use_yn = 'Y' AND h.del_yn = 'N'
+    </sql>
+
+    <sql id="publicRecipeFilters">
+        WHERE <include refid="publicRecipe" />
         <if test="categoryCd != null and categoryCd != ''">
-          AND R.CATEGORY_CD = #{categoryCd}
+            AND r.category_cd = #{categoryCd}
         </if>
         <if test="recipeDifficultCd != null and recipeDifficultCd != ''">
-          AND R.RECIPE_DIFFICULT_CD = #{recipeDifficultCd}
+            AND r.recipe_difficult_cd = #{recipeDifficultCd}
         </if>
         <if test="searchKeyword != null and searchKeyword != ''">
-          AND (
-              R.RECIPE_TTL LIKE CONCAT('%', #{searchKeyword}, '%')
-              OR R.DISH_NM LIKE CONCAT('%', #{searchKeyword}, '%')
-              OR EXISTS (
-                  SELECT 1
-                  FROM INGREDIENT I
-                  WHERE I.RECIPE_SEQ = R.RECIPE_SEQ
-                    AND I.DEL_YN = 'N'
-                    AND I.INGRD_NM LIKE CONCAT('%', #{searchKeyword}, '%')
-              )
-              OR EXISTS (
-                  SELECT 1
-                  FROM RECIPE_HASHTAG RH
-                  INNER JOIN HASHTAG H
-                     ON RH.HSTG_SEQ = H.HSTG_SEQ
-                    AND H.DEL_YN = 'N'
-                  WHERE RH.RECIPE_SEQ = R.RECIPE_SEQ
-                    AND RH.DEL_YN = 'N'
-                    AND H.HSTG_NM LIKE CONCAT('%', #{searchKeyword}, '%')
-              )
-          )
-        </if>
-        <if test="dateRange != null and dateRange != ''">
-          <choose>
-            <when test='dateRange == "1D"'>
-              AND R.REG_DT >= CURRENT_TIMESTAMP - INTERVAL '1 DAY'
-            </when>
-            <when test='dateRange == "1W"'>
-              AND R.REG_DT >= CURRENT_TIMESTAMP - INTERVAL '1 WEEK'
-            </when>
-            <when test='dateRange == "1M"'>
-              AND R.REG_DT >= CURRENT_TIMESTAMP - INTERVAL '1 MONTH'
-            </when>
-          </choose>
+            AND (
+                r.recipe_ttl LIKE CONCAT('%', #{searchKeyword}, '%')
+                OR r.dish_nm LIKE CONCAT('%', #{searchKeyword}, '%')
+                OR EXISTS (
+                    SELECT 1 FROM rc_ingredient i
+                    WHERE i.recipe_sn = r.recipe_sn AND i.del_yn = 'N'
+                      AND i.ingrd_nm LIKE CONCAT('%', #{searchKeyword}, '%')
+                )
+                OR EXISTS (
+                    SELECT 1
+                    <include refid="activeRecipeTags" />
+                      AND rh.recipe_sn = r.recipe_sn
+                      AND h.hstg_nm LIKE CONCAT('%', #{searchKeyword}, '%')
+                )
+            )
         </if>
         <choose>
-          <when test="sortType == 'popular'">
-            ORDER BY LIKE_CNT DESC, R.REG_DT DESC
-          </when>
-          <when test="sortType == 'views'">
-            ORDER BY R.VIEW_CNT DESC, R.REG_DT DESC
-          </when>
-          <otherwise>
-            ORDER BY R.REG_DT DESC
-          </otherwise>
+            <when test='dateRange == "1D"'>
+                AND r.reg_dt >= CURRENT_TIMESTAMP - INTERVAL '1 DAY'
+            </when>
+            <when test='dateRange == "1W"'>
+                AND r.reg_dt >= CURRENT_TIMESTAMP - INTERVAL '1 WEEK'
+            </when>
+            <when test='dateRange == "1M"'>
+                AND r.reg_dt >= CURRENT_TIMESTAMP - INTERVAL '1 MONTH'
+            </when>
         </choose>
-        <include refid="pagination.end" />
+    </sql>
+
+    <sql id="activeRecipeLikes">
+        FROM cm_likes l
+        WHERE l.tgt_sn = r.recipe_sn AND l.tgt_ty_cd = '01' AND l.del_yn = 'N'
+    </sql>
+
+    <sql id="recipeReadColumns">
+        r.recipe_id, r.recipe_ttl, r.dish_nm, r.view_cnt, r.category_cd, r.recipe_difficult_cd,
+        CASE WHEN u.del_yn = 'Y' THEN '탈퇴 회원' ELSE u.user_nm END AS writer_name,
+        f.file_grp_id
+    </sql>
+
+    <sql id="recipeReadJoins">
+        JOIN us_users u ON u.user_sn = r.rgtr_sn
+        LEFT JOIN cm_file_group f ON f.file_grp_sn = r.file_grp_sn AND f.del_yn = 'N'
+    </sql>
+
+    <select id="countPublicRecipes" resultType="int">
+        SELECT COUNT(*) FROM rc_recipe r
+        <include refid="publicRecipeFilters" />
     </select>
 
-    <select id="selectTempRecipeList" parameterType="string" resultType="com.cookmate.cookmate_web.domain.recipe.dto.RecipeResponseDTO$Summary">
-        /* RecipeMapper.selectTempRecipeList : 임시저장 레시피 목록 조회 */
-        SELECT R.RECIPE_SEQ
-             , R.RECIPE_ID
-             , R.RECIPE_TTL
-             , R.DISH_NM
-             , R.RECIPE_CN
-             , R.COOKING_TIME
-             , R.RECIPE_DIFFICULT_CD
-             , R.CATEGORY_CD
-             , R.VIEW_CNT
-             , 0 AS LIKE_CNT
-             , U.USER_NM AS WRITER_NAME
-             , R.FILE_GRP_ID
-             , COALESCE(R.MDFCN_DT, R.REG_DT) AS REG_DT
-        FROM RECIPE R
-        INNER JOIN USERS U
-           ON R.RGTR_KEY = U.USER_KEY
-          AND U.DEL_YN = 'N'
-        WHERE R.DEL_YN = 'N'
-          AND R.RECIPE_STATUS = '01'
-          AND R.RGTR_KEY = #{userKey}
-        ORDER BY REG_DT DESC
+    <select id="selectRecipeInfoList" resultType="com.cookmate.cookmate_web.domain.recipe.dto.RecipeResponseDTO$Summary">
+        SELECT <include refid="recipeReadColumns" />,
+               r.reg_dt,
+               (SELECT COUNT(*) <include refid="activeRecipeLikes" />) AS like_cnt
+        FROM rc_recipe r
+        <include refid="recipeReadJoins" />
+        <include refid="publicRecipeFilters" />
+        ORDER BY
+        <choose>
+            <when test="sortType == 'popular'">like_cnt DESC,</when>
+            <when test="sortType == 'views'">r.view_cnt DESC,</when>
+        </choose>
+        r.reg_dt DESC, r.recipe_sn DESC
+        LIMIT #{pageSize} OFFSET #{offset}
     </select>
 
+    <select id="selectTempRecipeList" resultType="com.cookmate.cookmate_web.domain.recipe.dto.RecipeResponseDTO$Summary">
+        SELECT <include refid="recipeReadColumns" />,
+               COALESCE(r.mdfcn_dt, r.reg_dt) AS reg_dt,
+               0 AS like_cnt
+        FROM rc_recipe r
+        <include refid="recipeReadJoins" />
+        WHERE r.recipe_status_cd = '01' AND r.del_yn = 'N' AND r.rgtr_sn = #{userSn}
+        ORDER BY reg_dt DESC, r.recipe_sn DESC
+    </select>
+
+    <select id="incrementViewAndGetDetail"
+            resultType="com.cookmate.cookmate_web.domain.recipe.dto.RecipeResponseDTO$Detail"
+            affectData="true" flushCache="true" useCache="false">
+        WITH viewed AS (
+            UPDATE rc_recipe r SET view_cnt = r.view_cnt + 1
+            WHERE r.recipe_id = #{recipeId}
+              AND (r.rgtr_sn = #{userSn,jdbcType=BIGINT} AND r.del_yn = 'N' OR (<include refid="publicRecipe" />))
+            RETURNING r.*
+        )
+        SELECT <include refid="recipeReadColumns" />,
+               r.recipe_sn AS recipe_seq, r.recipe_cn, r.cooking_time, r.reg_dt,
+               r.recipe_status_cd AS recipe_status, r.open_yn,
+               COALESCE(r.rgtr_sn = #{userSn,jdbcType=BIGINT}, false) AS is_owner,
+               (SELECT COUNT(*) <include refid="activeRecipeLikes" />) AS like_cnt,
+               EXISTS (SELECT 1 <include refid="activeRecipeLikes" />
+                       AND l.user_sn = #{userSn,jdbcType=BIGINT}) AS is_liked
+        FROM viewed r
+        <include refid="recipeReadJoins" />
+    </select>
+
+    <!-- P0-05/P0-06 전까지 기존 쓰기 호출의 조회를 별도로 유지한다. -->
     <select id="retrieveRecipeInfo" parameterType="string" resultType="com.cookmate.cookmate_web.domain.recipe.dto.RecipeResponseDTO$Detail">
         /* RecipeMapper.retrieveRecipeInfo : 레시피 정보 상세 조회 */
         SELECT R.RECIPE_SEQ
@@ -181,14 +192,11 @@
     재료 관련
     ======================
     -->
-    <select id="selectRecipeIngredientList" parameterType="long" resultType="com.cookmate.cookmate_web.domain.recipe.dto.RecipeResponseDTO$Ingredient">
-        /* RecipeMapper.selectRecipeIngredientList : 레시피 재료 목록 조회 */
-        SELECT INGRD_NM
-             , INGRD_AMT
-             , INGRD_UNT
-        FROM INGREDIENT
-        WHERE RECIPE_SEQ = #{recipeSeq}
-          AND DEL_YN = 'N'
+    <select id="selectRecipeIngredientList" resultType="com.cookmate.cookmate_web.domain.recipe.dto.RecipeResponseDTO$Ingredient">
+        SELECT ingrd_nm, ingrd_amt, ingrd_unt
+        FROM rc_ingredient
+        WHERE recipe_sn = #{recipeSn} AND del_yn = 'N'
+        ORDER BY ingrd_sort_seq, ingrd_sn
     </select>
 
     <insert id="insertRecipeIngredient" parameterType="com.cookmate.cookmate_web.domain.recipe.dto.RecipeRequestDTO$Ingredient">
@@ -209,15 +217,12 @@
     조리 단계 관련
     ======================
     -->
-    <select id="selectRecipeStepList" parameterType="long" resultType="com.cookmate.cookmate_web.domain.recipe.dto.RecipeResponseDTO$Step">
-        /* RecipeMapper.selectRecipeStepList : 레시피 단계 목록 조회 */
-        SELECT STEP_NO
-             , STEP_CN
-             , FILE_GRP_ID
-        FROM RECIPE_STEP
-        WHERE RECIPE_SEQ = #{recipeSeq}
-          AND DEL_YN = 'N'
-        ORDER BY STEP_NO
+    <select id="selectRecipeStepList" resultType="com.cookmate.cookmate_web.domain.recipe.dto.RecipeResponseDTO$Step">
+        SELECT s.step_seq AS step_no, s.step_cn, f.file_grp_id
+        FROM rc_recipe_step s
+        LEFT JOIN cm_file_group f ON f.file_grp_sn = s.file_grp_sn AND f.del_yn = 'N'
+        WHERE s.recipe_sn = #{recipeSn} AND s.del_yn = 'N'
+        ORDER BY s.step_seq, s.step_sn
     </select>
 
     <insert id="insertRecipeStep" parameterType="com.cookmate.cookmate_web.domain.recipe.dto.RecipeRequestDTO$Step">
@@ -253,15 +258,11 @@
         ON CONFLICT (HSTG_NM) DO NOTHING
     </insert>
 
-    <select id="selectRecipeHashtags" parameterType="long" resultType="string">
-        /* RecipeMapper.selectRecipeHashtags : 레시피 해시태그 목록 조회 */
-        SELECT H.HSTG_NM
-        FROM RECIPE_HASHTAG RH
-                 INNER JOIN HASHTAG H
-                            ON RH.HSTG_SEQ = H.HSTG_SEQ
-        WHERE RH.RECIPE_SEQ = #{recipeSeq}
-          AND H.USE_YN = 'Y'
-          AND H.DEL_YN = 'N'
+    <select id="selectRecipeHashtags" resultType="string">
+        SELECT h.hstg_nm
+        <include refid="activeRecipeTags" />
+          AND rh.recipe_sn = #{recipeSn}
+        ORDER BY rh.reg_dt, rh.hstg_sn
     </select>
 
     <insert id="insertRecipeHashtag" parameterType="com.cookmate.cookmate_web.domain.recipe.dto.RecipeRequestDTO$HashtagDTO">
@@ -284,20 +285,6 @@
     좋아요 관련
     ======================
     -->
-    <select id="checkUserLike"
-            parameterType="com.cookmate.cookmate_web.domain.common.dto.LikeDTO$Request"
-            resultType="com.cookmate.cookmate_web.domain.common.dto.LikeDTO$Response">
-        /* RecipeMapper.checkUserLike : 사용자 좋아요 여부 확인 (0: 안 누름, 1: 누름(del_yn=N), -1: 취소됨(del_yn=Y)) */
-        SELECT CASE 
-                 WHEN DEL_YN = 'N' THEN 1 
-                 ELSE -1 
-               END AS LIKE_STATUS
-        FROM LIKES
-        WHERE TGT_SEQ = #{tgtSeq}
-          AND USER_SEQ = (SELECT USER_SEQ FROM USERS WHERE USER_KEY = #{userKey} AND DEL_YN = 'N')
-          AND TGT_TY = #{tgtTy}
-    </select>
-
     <select id="upsertLike"
             parameterType="com.cookmate.cookmate_web.domain.common.dto.LikeDTO$Request"
             resultType="com.cookmate.cookmate_web.domain.common.dto.LikeDTO$Response">

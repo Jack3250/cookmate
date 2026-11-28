@@ -131,7 +131,7 @@ public class FileService {
         FileDTO.FileAccess access = fileMapper.selectFileAccess(detail.getFileGrpSn(), userSn);
         boolean uploader = userSn != null && (userSn.equals(detail.getRgtrSn())
                 || userSn.equals(detail.getGroupRgtrSn()));
-        if (!access.isPublicRead() && !access.isContentOwner() && (access.isLinked() || !uploader)) {
+        if (!mayRead(access, uploader)) {
             throw new CustomException(ErrorCode.FILE_NOT_FOUND);
         }
 
@@ -203,15 +203,25 @@ public class FileService {
     }
 
     /**
-     * 활성 그룹의 이미지 URL을 정렬해 반환
+     * 현재 회원이 볼 수 있는 활성 그룹의 이미지 URL을 정렬해 반환
      * @param fileGrpId 외부 파일 그룹 ID
+     * @param userSn 세션 회원 일련번호. 익명은 null
      * @return 파일 조회 URL 목록
      */
-    public List<String> getFileUrls(String fileGrpId) {
+    public List<String> getFileUrls(String fileGrpId, Long userSn) {
         if (fileGrpId == null || fileGrpId.isEmpty()) return List.of();
         FileDTO.FileGroupInfo group = fileMapper.selectFileGroup(fileGrpId);
         if (group == null) return List.of();
+
+        FileDTO.FileAccess access = fileMapper.selectFileAccess(group.getFileGrpSn(), userSn);
+        boolean uploader = userSn != null && userSn.equals(group.getRgtrSn());
+        if (!mayRead(access, uploader)) return List.of();
         return fileMapper.selectFileIds(group.getFileGrpSn()).stream().map(id -> "/files/view/" + id).toList();
+    }
+
+    private boolean mayRead(FileDTO.FileAccess access, boolean uploader) {
+        // 공유 그룹에서는 모든 연결의 열람 범위를 만족해야 한다.
+        return access.isLinked() ? access.isReadable() : uploader;
     }
 
     private void appendFiles(FileDTO.FileGroupInfo group, List<MultipartFile> files, Long userSn) {

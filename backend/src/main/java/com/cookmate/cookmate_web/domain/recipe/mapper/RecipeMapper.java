@@ -20,6 +20,7 @@ import java.util.List;
  * 수정일           수정자          수정내용
  * -------------------------------------------------------
  * 2026-07-08      강보람          최초 생성
+ * 2026-11-23      강보람          공개 조회와 원자적 조회수 집계 추가
  * </pre>
  */
 @Mapper
@@ -38,14 +39,29 @@ public interface RecipeMapper {
     List<RecipeResponseDTO.Summary> selectRecipeInfoList(RecipeRequestDTO.Search request);
 
     /**
-     * 임시저장 레시피 목록 조회
-     * @param userKey 유저 키
-     * @return 임시저장 레시피 목록
+     * 공개 레시피 목록과 동일한 조건의 전체 건수 조회
+     * @param request 검색 조건
+     * @return 전체 건수
      */
-    List<RecipeResponseDTO.Summary> selectTempRecipeList(String userKey);
+    int countPublicRecipes(RecipeRequestDTO.Search request);
 
     /**
-     * 레시피 정보 상세 조회
+     * 작성자의 미삭제 임시저장 레시피 조회
+     * @param userSn 세션 회원 일련번호
+     * @return 임시저장 레시피 목록
+     */
+    List<RecipeResponseDTO.Summary> selectTempRecipeList(Long userSn);
+
+    /**
+     * 접근 가능한 레시피의 조회수를 증가시키고 증가한 상태를 반환
+     * @param recipeId 외부 레시피 ID
+     * @param userSn 로그인한 회원 일련번호. 익명은 null
+     * @return 조회수가 증가한 상세 정보
+     */
+    RecipeResponseDTO.Detail incrementViewAndGetDetail(@Param("recipeId") String recipeId, @Param("userSn") Long userSn);
+
+    /**
+     * 기존 쓰기 호출에서 사용한 레시피 조회
      * @param recipeId 레시피 ID
      * @return 레시피 상세 정보
      */
@@ -160,13 +176,6 @@ public interface RecipeMapper {
     좋아요 관련
     ======================
      */
-    /**
-     * 사용자 좋아요 상태 확인
-     * @param request 좋아요 토글 요청 데이터
-     * @return 1: 좋아요, -1: 좋아요 취소, null: 내역 없음
-     */
-    LikeDTO.Response checkUserLike(LikeDTO.Request request);
-
     /**
      * 좋아요 신규 등록 및 상태 변경
      * @param request 좋아요 토글 요청 데이터

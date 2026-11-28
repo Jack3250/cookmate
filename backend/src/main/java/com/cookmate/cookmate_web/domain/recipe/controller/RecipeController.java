@@ -9,9 +9,11 @@ import com.cookmate.cookmate_web.domain.recipe.dto.RecipeResponseDTO;
 import com.cookmate.cookmate_web.domain.recipe.service.RecipeService;
 import com.cookmate.cookmate_web.domain.users.dto.SessionUser;
 import jakarta.servlet.http.HttpSession;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.multipart.MultipartHttpServletRequest;
@@ -48,18 +50,18 @@ public class RecipeController {
      * @return 레시피 목록 및 페이징 응답 DTO
      */
     @GetMapping("/list")
-    public ResponseEntity<RecipeResponseDTO.ListInfo> selectRecipeInfoList(@ModelAttribute RecipeRequestDTO.Search request) {
+    public ResponseEntity<RecipeResponseDTO.ListInfo> selectRecipeInfoList(@Valid @ModelAttribute RecipeRequestDTO.Search request) {
         return ResponseEntity.ok(recipeService.selectRecipeInfoList(request));
     }
 
     /**
      * 임시저장 레시피 목록 조회
-     * @param userKey 세션 사용자 키
+     * @param actor 인증 세션 회원
      * @return 임시저장 레시피 목록
      */
     @GetMapping("/selectTempRecipeList")
-    public ResponseEntity<List<RecipeResponseDTO.Summary>> selectTempRecipeList(@LoginUser String userKey) {
-        return ResponseEntity.ok(recipeService.selectTempRecipeList(userKey));
+    public ResponseEntity<List<RecipeResponseDTO.Summary>> selectTempRecipeList(@AuthenticationPrincipal SessionUser actor) {
+        return ResponseEntity.ok(recipeService.selectTempRecipeList(actor.getUserSn()));
     }
 
     /**
@@ -85,14 +87,16 @@ public class RecipeController {
     }
 
     /**
-     * 레시피 정보 상세 조회
-     * @param recipeId 레시피 ID
-     * @param userKey 세션 사용자 키
+     * 공개 또는 작성자 레시피 상세를 조회하고 조회수를 집계
+     * @param recipeId 외부 레시피 ID
+     * @param actor 인증 세션 회원. 익명은 null
      * @return 레시피 상세 정보
      */
     @GetMapping("/detail/{recipeId}")
-    public ResponseEntity<RecipeResponseDTO.Detail> retrieveRecipeInfo(@PathVariable String recipeId, @LoginUser String userKey) {
-        return ResponseEntity.ok(recipeService.retrieveRecipeInfo(recipeId, userKey));
+    public ResponseEntity<RecipeResponseDTO.Detail> retrieveRecipeInfo(
+            @PathVariable String recipeId, @AuthenticationPrincipal SessionUser actor) {
+        Long userSn = actor == null ? null : actor.getUserSn();
+        return ResponseEntity.ok(recipeService.retrieveRecipeInfo(recipeId, userSn));
     }
 
     /**

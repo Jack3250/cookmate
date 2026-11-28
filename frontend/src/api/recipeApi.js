@@ -22,10 +22,11 @@ export const selectTempRecipeList = async () => {
 /**
  * 레시피 정보 상세 조회
  * @param {String} recipeId 레시피 ID
+ * @param {AbortSignal} [signal] 상세 조회 취소 신호
  * @returns {Promise<Object>} 레시피 상세 정보
  */
-export const retrieveRecipeInfo = async (recipeId) => {
-  const response = await client.get(`/recipe/detail/${recipeId}`);
+export const retrieveRecipeInfo = async (recipeId, signal) => {
+  const response = await client.get(`/recipe/detail/${encodeURIComponent(recipeId)}`, { signal });
   return response.data;
 };
 

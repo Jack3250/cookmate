@@ -9,8 +9,8 @@ import com.cookmate.cookmate_web.domain.recipe.dto.RecipeRequestDTO;
 import com.cookmate.cookmate_web.domain.recipe.dto.RecipeResponseDTO;
 import com.cookmate.cookmate_web.domain.recipe.mapper.RecipeMapper;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.multipart.MultipartHttpServletRequest;
@@ -30,10 +30,10 @@ import java.util.Map;
  * 수정일          수정자          수정내용
  * ----------    ----------    ---------------------------
  * 2026-01-25      강보람       최초 생성
+ * 2026-11-23      강보람       TO-BE 조회, 접근 범위 및 조회수 집계 반영
  * </pre>
  */
 
-@Slf4j
 @Service
 @RequiredArgsConstructor
 public class RecipeService {
@@ -47,122 +47,72 @@ public class RecipeService {
     ======================
      */
     /**
-     * 레시피 정보 목록 페이징 및 조건 조회
-     * @param request 검색 및 페이징 조건 DTO
-     * @return 레시피 목록 및 페이징 정보 응답 DTO
+     * 공개 목록과 전체 건수를 같은 DB 스냅샷에서 조회
+     * @param request 검색 및 페이징 조건
+     * @return 공개 레시피 목록 및 페이징 정보
      */
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public RecipeResponseDTO.ListInfo selectRecipeInfoList(RecipeRequestDTO.Search request) {
-        // 1개 통합 쿼리로 레시피 목록 페이징 및 totalCount 조회
-        List<RecipeResponseDTO.Summary> recipeList = recipeMapper.selectRecipeInfoList(request);
-
-        int totalCount = 0;
-        int totalPageCount = 0;
-
-        if (recipeList != null && !recipeList.isEmpty()) {
-            for (RecipeResponseDTO.Summary recipe : recipeList) {
-                // 메인 이미지 url 조회
-                List<String> urls = fileService.getFileUrls(recipe.getFileGrpId());
-
-                String mainImageUrl = null;
-                if (!urls.isEmpty()) {
-                    mainImageUrl = urls.get(0);
-                }
-                recipe.setMainImageUrl(mainImageUrl);
-            }
-            totalCount = recipeList.get(0).getTotalCount();
-            totalPageCount = (int) Math.ceil((double) totalCount / request.getPageSize());
-        } else {
-            recipeList = java.util.List.of();
+        int totalCount = recipeMapper.countPublicRecipes(request);
+        List<RecipeResponseDTO.Summary> recipes = request.getOffset() < totalCount
+                ? recipeMapper.selectRecipeInfoList(request) : List.of();
+        for (RecipeResponseDTO.Summary recipe : recipes) {
+            recipe.setTotalCount(totalCount);
+            setMainImage(recipe, null);
         }
 
         return RecipeResponseDTO.ListInfo.builder()
                 .totalCount(totalCount)
-                .totalPageCount(totalPageCount)
+                .totalPageCount((int) Math.ceil((double) totalCount / request.getPageSize()))
                 .page(request.getPage())
                 .pageSize(request.getPageSize())
-                .list(recipeList)
+                .list(recipes)
                 .build();
     }
 
     /**
-     * 임시저장 레시피 목록 조회
-     * @param userKey 유저 키
-     * @return 임시저장 레시피 목록
+     * 현재 작성자의 미삭제 임시저장 목록 조회
+     * @param userSn 세션 회원 일련번호
+     * @return 임시저장 목록
      */
     @Transactional(readOnly = true)
-    public List<RecipeResponseDTO.Summary> selectTempRecipeList(String userKey) {
-        List<RecipeResponseDTO.Summary> recipeList = recipeMapper.selectTempRecipeList(userKey);
-        
-        if (recipeList != null && !recipeList.isEmpty()) {
-            for (RecipeResponseDTO.Summary recipe : recipeList) {
-                // 메인 이미지 url 조회
-                try {
-                    List<String> urls = fileService.getFileUrls(recipe.getFileGrpId());
-                    if (!urls.isEmpty()) {
-                        recipe.setMainImageUrl(urls.get(0));
-                    }
-                } catch (Exception e) {
-                    log.warn("임시 저장 레시피 파일 정보 없음. ({})", e.getMessage());
-                    // 임시저장의 경우 파일 정보가 삭제되거나 불완전할 수 있으므로 에러를 무시합니다.
-                }
-            }
-        } else {
-            recipeList = java.util.List.of();
+    public List<RecipeResponseDTO.Summary> selectTempRecipeList(Long userSn) {
+        List<RecipeResponseDTO.Summary> recipes = recipeMapper.selectTempRecipeList(userSn);
+        for (RecipeResponseDTO.Summary recipe : recipes) {
+            setMainImage(recipe, userSn);
         }
-        
-        return recipeList;
+        return recipes;
     }
 
     /**
-     * 레시피 정보 상세 조회
-     * @param recipeId 레시피 ID
-     * @param userKey 유저 키
-     * @return 레시피 상세 정보
+     * 열람 가능 조건과 조회수 증가를 한 SQL로 처리한 뒤 같은 트랜잭션에서 응답을 조립
+     * @param recipeId 외부 레시피 ID
+     * @param userSn 세션 회원 일련번호. 익명은 null
+     * @return 증가한 조회수를 포함한 레시피 상세
      */
-    @Transactional(readOnly = true)
-    public RecipeResponseDTO.Detail retrieveRecipeInfo(String recipeId, String userKey) {
-        // 레시피 정보 상세 조회
-        RecipeResponseDTO.Detail recipe = recipeMapper.retrieveRecipeInfo(recipeId);
+    @Transactional
+    public RecipeResponseDTO.Detail retrieveRecipeInfo(String recipeId, Long userSn) {
+        RecipeResponseDTO.Detail recipe = recipeMapper.incrementViewAndGetDetail(recipeId, userSn);
         if (recipe == null) {
             throw new CustomException(ErrorCode.RECIPE_NOT_FOUND);
         }
 
-        // 이미지 url 조회
-        List<String> mainImageUrls = fileService.getFileUrls(recipe.getFileGrpId());
-        recipe.setMainImageUrls(mainImageUrls);
+        Long recipeSn = recipe.getRecipeSeq();
+        recipe.setMainImageUrls(fileService.getFileUrls(recipe.getFileGrpId(), userSn));
+        recipe.setIngredients(recipeMapper.selectRecipeIngredientList(recipeSn));
 
-        // 레시피 재료 목록 조회
-        List<RecipeResponseDTO.Ingredient> ingredients = recipeMapper.selectRecipeIngredientList(recipe.getRecipeSeq());
-        recipe.setIngredients(ingredients);
-
-        // 레시피 단계 목록 조회
-        List<RecipeResponseDTO.Step> steps = recipeMapper.selectRecipeStepList(recipe.getRecipeSeq());
+        List<RecipeResponseDTO.Step> steps = recipeMapper.selectRecipeStepList(recipeSn);
         for (RecipeResponseDTO.Step step : steps) {
-            // 레시피 단계 이미지 세팅
-            step.setStepImageUrls(fileService.getFileUrls(step.getFileGrpId()));
+            step.setStepImageUrls(fileService.getFileUrls(step.getFileGrpId(), userSn));
         }
         recipe.setSteps(steps);
-
-        // 레시피 해시태그 목록 조회
-        List<String> hashtags = recipeMapper.selectRecipeHashtags(recipe.getRecipeSeq());
-        recipe.setHashtags(hashtags);
-
-        // 사용자 좋아요 여부 체크
-        if (userKey != null) {
-            LikeDTO.Request likeRequest = LikeDTO.Request.builder()
-                    .tgtSeq(recipe.getRecipeSeq())
-                    .tgtTy("RECIPE")
-                    .userKey(userKey)
-                    .build();
-            LikeDTO.Response likeResponse = recipeMapper.checkUserLike(likeRequest);
-            Integer likeStatus = (likeResponse != null) ? likeResponse.getLikeStatus() : 0;
-            recipe.setIsLiked(likeStatus != null && likeStatus == 1);
-        } else {
-            recipe.setIsLiked(false);
-        }
-
+        recipe.setHashtags(recipeMapper.selectRecipeHashtags(recipeSn));
         return recipe;
+    }
+
+    private void setMainImage(RecipeResponseDTO.Summary recipe, Long userSn) {
+        List<String> urls = fileService.getFileUrls(recipe.getFileGrpId(), userSn);
+        if (!urls.isEmpty()) recipe.setMainImageUrl(urls.get(0));
     }
 
     /**

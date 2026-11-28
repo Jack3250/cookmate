@@ -3,7 +3,7 @@ import React from 'react';
 /**
  * 레시피 상세 - 상단 헤더 영역 (카테고리, 제목, 작성자, 메타 정보 등)
  */
-function RecipeHeader({ recipe, getCodeName, onEdit, onDelete }) {
+function RecipeHeader({ recipe, getCodeName, canManage, onEdit, onDelete }) {
   if (!recipe) return null;
 
   return (
@@ -22,23 +22,24 @@ function RecipeHeader({ recipe, getCodeName, onEdit, onDelete }) {
             {recipe.recipeTtl}
           </h1>
 
-          {/* 하드코딩 상태이므로 수정/삭제 버튼을 상시 노출하여 편리하게 조작할 수 있도록 함 */}
-          <div className="flex gap-2">
-            <button
-              onClick={onEdit}
-              className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 dark:bg-zinc-700 dark:hover:bg-zinc-600 text-gray-700 dark:text-gray-200 text-xs font-bold rounded transition-colors flex items-center gap-1"
-            >
-              <span className="material-icons text-sm">edit</span>
-              수정
-            </button>
-            <button
-              onClick={onDelete}
-              className="px-3 py-1.5 bg-red-50 hover:bg-red-100 dark:bg-red-900/30 dark:hover:bg-red-900/50 text-red-600 dark:text-red-400 text-xs font-bold rounded transition-colors flex items-center gap-1"
-            >
-              <span className="material-icons text-sm">delete</span>
-              삭제
-            </button>
-          </div>
+          {canManage && (
+            <div className="flex gap-2">
+              <button
+                onClick={onEdit}
+                className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 dark:bg-zinc-700 dark:hover:bg-zinc-600 text-gray-700 dark:text-gray-200 text-xs font-bold rounded transition-colors flex items-center gap-1"
+              >
+                <span className="material-icons text-sm">edit</span>
+                수정
+              </button>
+              <button
+                onClick={onDelete}
+                className="px-3 py-1.5 bg-red-50 hover:bg-red-100 dark:bg-red-900/30 dark:hover:bg-red-900/50 text-red-600 dark:text-red-400 text-xs font-bold rounded transition-colors flex items-center gap-1"
+              >
+                <span className="material-icons text-sm">delete</span>
+                삭제
+              </button>
+            </div>
+          )}
         </div>
 
         {/* 상세 메타 정보 (작성자, 작성일, 조회수 등) */}
